@@ -334,8 +334,9 @@ const GIOCATORI = {
     if ('check' in f && r() < 0.5) return 'check';
     return r() < 0.5 ? migliore(f) : aCaso(f, r);
   },
-  'buono (15% sui bordi)': (f, r) => {
-    if (diBordo(f) && r() < 0.15) { const altre = azioniDi(f).filter((a) => a !== migliore(f)); return altre[Math.floor(r() * altre.length)]; }
+  'buono (15% sui bordi, 5% altrove)': (f, r) => {
+    // sbaglia il 15% delle mani di bordo e il 5% delle altre (un giocatore vero sbaglia anche fuori dai mix)
+    if (r() < (diBordo(f) ? 0.15 : 0.05)) { const altre = azioniDi(f).filter((a) => a !== migliore(f)); if (altre.length) return altre[Math.floor(r() * altre.length)]; }
     return migliore(f);
   },
   'proporzionale al GTO': (f, r) => pesca(f, r),
@@ -369,11 +370,11 @@ const mediaModi = (n) => (risultati[n].pre + risultati[n].post) / 2;
 verifica(Math.abs(mediaModi('a caso') - 750) <= 120, `a caso ≈ 750 (${mediaModi('a caso')})`);
 verifica(['bronzo'].includes(P.fasciaDi(mediaModi('a caso')).id), 'a caso in Bronzo');
 verifica(P.fasciaDi(mediaModi('pesce (chiama troppo)')).id === 'argento', 'pesce in Argento');
-verifica(['platino', 'diamante'].includes(P.fasciaDi(mediaModi('buono (15% sui bordi)')).id), 'buono in Platino/Diamante');
+verifica(['platino', 'diamante'].includes(P.fasciaDi(mediaModi('buono (15% sui bordi, 5% altrove)')).id), 'buono in Platino/Diamante');
 verifica(['maestro', 'solver'].includes(P.fasciaDi(mediaModi('sempre la migliore')).id), 'sempre la migliore ≥ Maestro (media delle modalità)');
-verifica(mediaModi('a caso') < mediaModi('pesce (chiama troppo)') && mediaModi('pesce (chiama troppo)') < mediaModi('buono (15% sui bordi)') && mediaModi('buono (15% sui bordi)') < mediaModi('sempre la migliore'), 'ordine dei giocatori');
+verifica(mediaModi('a caso') < mediaModi('pesce (chiama troppo)') && mediaModi('pesce (chiama troppo)') < mediaModi('buono (15% sui bordi, 5% altrove)') && mediaModi('buono (15% sui bordi, 5% altrove)') < mediaModi('sempre la migliore'), 'ordine dei giocatori');
 // ritmo dei livelli col giocatore buono (XP con i bonus del giorno: 25 decisioni = +50)
-const xpBuono = risultati['buono (15% sui bordi)'].xpDec + P.XP_OBIETTIVO_GIORNO / 40; // ~40 decisioni al giorno
+const xpBuono = risultati['buono (15% sui bordi, 5% altrove)'].xpDec + P.XP_OBIETTIVO_GIORNO / 40; // ~40 decisioni al giorno
 const decPerLivello = P.XP_LIVELLO_PIENO / xpBuono;
 console.log(`  giocatore buono: ~${xpBuono.toFixed(1)} XP a decisione (40 al giorno) → un livello ogni ~${Math.round(decPerLivello)} decisioni dal 16 in poi`);
 console.log('  decisioni per arrivare ai livelli 10 / 20 / 40: ' + [10, 20, 40].map((L) => Math.round(P.xpPerArrivareA(L) / xpBuono)).join(' / '));

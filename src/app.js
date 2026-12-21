@@ -1,6 +1,7 @@
 // GTO Trainer: schermate e flusso dell'allenamento.
+import { strategiaFlopDaLibreria } from './solver/libreria.js';
 import * as P from './progressi.js';
-import { generaSpotPreflop, creaSpot, strategiaCache, rangeDiArrivo, TIPI } from './allenamento/preflop.js';
+import { generaSpotPreflop, creaSpot, strategiaCache, rangeDiArrivo, TIPI, spotDelloStack, leggiStack, stackDisponibili, stackFunziona } from './allenamento/preflop.js';
 import { tavolo, postiPreflop, barreFreq, griglia, legenda, carta, testoBoard, fmtBB, nomeRilancio } from './ui/vista.js';
 import { POSIZIONI, spotValidi, descriviSpot, rangeDopo, percentuale } from './motore/range.js';
 import { strategiaPostflop, generaSpotPostflop, texture } from './postflop/strategia.js';
@@ -20,7 +21,7 @@ import {
 const app = document.getElementById('app');
 const S = {
   schermata: 'home',
-  filtri: { preflop: { tipo: 'tutti', posizione: 'tutte' }, postflop: { strada: 'tutte', ruolo: 'tutti', giocatori: 'tutti' }, mano: { posizione: 'tutte' }, casuale: { preflop: 'si', postflop: 'si', mano: 'si' } },
+  filtri: { preflop: { tipo: 'tutti', posizione: 'tutte', stack: '100' }, postflop: { strada: 'tutte', ruolo: 'tutti', giocatori: 'tutti', stack: '100', rilancio: 'no' }, mano: { posizione: 'tutte', stack: '100' }, casuale: { preflop: 'si', postflop: 'si', mano: 'si' } },
   casuale: false, // modalità casuale: pesca da tutte e tre le modalità
   corrente: null, // spot in gioco
   risposta: null, // esito dell'ultima scelta
@@ -28,7 +29,7 @@ const S = {
   ripasso: false,
   mano: null, // stato della mano completa
   passoMano: null, // ultimo risultato di avanza()
-  rangeVista: { tipo: 'rfi', hero: 'UTG', villain: null },
+  rangeVista: { tipo: 'rfi', hero: 'UTG', villain: null, stack: '100' },
   popup: null, // popup in vista: { tipo: 'testo' | 'promo' | 'sessione' | 'sblocco' | 'missioni', ... }
   coda: [], // popup in attesa, in ordine
   gruppo: null, // allenamento mirato su un gruppo di situazioni (id di P.GRUPPI)
@@ -138,7 +139,7 @@ function home() {
       <button class="riquadro" data-a="vai" data-s="impostazioni">⚙️ Impostazioni</button>
     </section>
     <button id="installa" class="installa" hidden>Installa l'app</button>
-    <p class="nota">Preflop: range scritti a mano ispirati a soluzioni GTO note per 6-max 100bb. Flop e turn: strategia approssimata con principi GTO. River: risolto da un solver vero (CFR) a partire da quei range.</p>
+    <p class="nota">Preflop: range calcolati da un solver preflop (6-max, con un modello di realizzazione dell'equity) a 40, 60, 100 e 150bb. Turn e river testa a testa: risolti dal vivo dal solver. Flop: dalla libreria dei flop risolti quando c'è il flop giusto, altrimenti strategia approssimata. Piatti a tre: approssimati.</p>
   </main>`;
 }
 
@@ -211,15 +212,36 @@ function scegliPreflop() {
     <div class="chips">${Object.entries(TIPI).map(([k, n]) => chip('preflop.tipo', k, n, f.tipo === k)).join('')}</div>
     <h3>La tua posizione</h3>
     <div class="chips">${chip('preflop.posizione', 'tutte', 'Tutte', f.posizione === 'tutte')}${POSIZIONI.map((p) => chip('preflop.posizione', p, p, f.posizione === p)).join('')}</div>
+    <h3>Stack</h3>
+    <div class="chips">${chipStackPreflop('preflop.stack', f.stack)}</div>
     <p class="aiuto">${aiutoPreflop(f)}</p>
     <button class="grande" data-a="inizia" data-m="preflop">Inizia</button>
   </main>`;
 }
 
+// Stack preflop che il motore dei range sa calcolare: 100bb per primo, poi gli altri in ordine
+// (come nei filtri del postflop). Se il motore non conosce ancora uno stack, il chip non c'è.
+function stackPreflop() {
+  const l = stackDisponibili().filter((s) => s === 100 || stackFunziona(s));
+  return [100, ...l.filter((s) => s !== 100).sort((a, b) => a - b)];
+}
+
+function chipStackPreflop(gruppo, scelto) {
+  const attivo = String(leggiStack(scelto) ?? 100);
+  return stackPreflop().map((s) => chip(gruppo, String(s), `${s}bb`, attivo === String(s))).join('');
+}
+
+const AIUTO_STACK = {
+  40: 'A 40bb si apre più piccolo, la 4bet è direttamente all-in e le mani speculative valgono meno.',
+  60: 'A 60bb la 4bet è piccola e dopo resta solo l\'all-in; le mani speculative valgono un po\' meno che a 100bb.',
+  150: 'A 150bb 3bet e 4bet sono più grosse, le mani speculative e la posizione valgono di più, quelle dominate soffrono.',
+};
+
 function aiutoPreflop(f) {
-  const n = spotValidi().filter((s) => (f.tipo === 'tutti' || s.tipo === f.tipo) && (f.posizione === 'tutte' || s.hero === f.posizione)).length;
+  const st = leggiStack(f.stack) ?? 100;
+  const n = spotDelloStack(st).filter((s) => (f.tipo === 'tutti' || s.tipo === f.tipo) && (f.posizione === 'tutte' || s.hero === f.posizione)).length;
   if (!n) return 'Nessuna situazione con questi filtri (es. dal BB non si apre mai): userò tutte le situazioni.';
-  return `${n} situazioni diverse. Le mani al bordo del range escono più spesso: sono quelle che si sbagliano.`;
+  return `${n} situazioni diverse. Le mani al bordo del range escono più spesso: sono quelle che si sbagliano.${AIUTO_STACK[st] ? ' ' + AIUTO_STACK[st] : ''}`;
 }
 
 function scegliPostflop() {
@@ -232,7 +254,11 @@ function scegliPostflop() {
     <div class="chips">${[['tutti', 'Tutti'], ['aggressore', 'Hai rilanciato preflop'], ['difensore', 'Hai chiamato preflop']].map(([k, n]) => chip('postflop.ruolo', k, n, f.ruolo === k)).join('')}</div>
     <h3>Giocatori nel piatto</h3>
     <div class="chips">${[['tutti', 'Misti'], ['2', 'Testa a testa'], ['3', 'A tre']].map(([k, n]) => chip('postflop.giocatori', k, n, f.giocatori === k)).join('')}</div>
-    <p class="aiuto">Piatti rilanciati singoli e 3bet, in e fuori posizione. A tre si punta molto meno e quasi solo per valore: la strategia multiway è approssimata (nessun solver gestisce bene i piatti a tre sul telefono).</p>
+    <h3>Stack</h3>
+    <div class="chips">${[['100', '100bb'], ['40', '40bb'], ['60', '60bb'], ['150', '150bb']].map(([k, n]) => chip('postflop.stack', k, n, String(f.stack) === k)).join('')}</div>
+    <h3>Di fronte a un rilancio</h3>
+    <div class="chips">${[['no', 'Tutti gli spot'], ['si', 'Solo contro rilanci e 3bet']].map(([k, n]) => chip('postflop.rilancio', k, n, f.rilancio === k)).join('')}</div>
+    <p class="aiuto">Piatti rilanciati singoli e 3bet, in e fuori posizione. Turn e river testa a testa li risolve il solver; il flop usa la libreria dei flop risolti quando c'è il flop giusto. A tre si punta molto meno e quasi solo per valore: lì la strategia è approssimata.</p>
     <button class="grande" data-a="inizia" data-m="postflop">Inizia</button>
   </main>`;
 }
@@ -255,6 +281,8 @@ function scegliMano() {
   <main class="scegli">
     <h3>La tua posizione</h3>
     <div class="chips">${chip('mano.posizione', 'tutte', 'A caso', f.posizione === 'tutte')}${POSIZIONI.map((p) => chip('mano.posizione', p, p, f.posizione === p)).join('')}</div>
+    <h3>Stack</h3>
+    <div class="chips">${[['100', '100bb'], ['40', '40bb'], ['60', '60bb'], ['150', '150bb']].map(([k, n]) => chip('mano.stack', k, n, String(f.stack) === k)).join('')}</div>
     <p class="aiuto">Si gioca una mano intera a 6. Gli avversari giocano secondo la strategia GTO (preflop dai range, postflop con l'approssimazione). A ogni tua decisione vedi cosa avrebbe fatto il GTO; a fine mano la tua aderenza.</p>
     <button class="grande" data-a="inizia" data-m="mano">Distribuisci</button>
   </main>`;
@@ -310,14 +338,15 @@ function nuovoSpot(modo) {
   }
   if (modo === 'preflop') {
     const f = S.filtri.preflop;
-    return spotDaPreflop(generaSpotPreflop({ tipo: f.tipo, posizione: f.posizione }));
+    return spotDaPreflop(generaSpotPreflop({ tipo: f.tipo, posizione: f.posizione, stack: f.stack }));
   }
   const f = S.filtri.postflop;
   const filtro = {};
   if (f.strada !== 'tutte') filtro.strada = f.strada;
   if (f.ruolo !== 'tutti') filtro.ruolo = f.ruolo;
-  // a 3 giocatori: solo flop e turn (il generatore non fa river multiway)
-  const multi = f.giocatori === '3' || (f.giocatori === 'tutti' && f.strada !== 'river' && Math.random() < 0.2);
+  filtro.stack = Number(f.stack) || 100;
+  if (f.rilancio === 'si') filtro.rilancio = true;
+  const multi = f.rilancio !== 'si' && (f.giocatori === '3' || (f.giocatori === 'tutti' && Math.random() < 0.2));
   if (multi) {
     try { return spotDaPostflop(generaSpotMultiway(Math.random, filtro)); } catch (e) { /* ripiego testa a testa */ }
   }
@@ -376,8 +405,27 @@ function spotDaPostflop(g) {
     difficoltaExtra: bonusStrada,
     ripasso: { tipo: 'postflop', gen: g },
   };
-  if (sit.strada === 'river' || sit.strada === 'turn') chiediSolver(c, sit);
+  if (!multi && (sit.strada === 'river' || sit.strada === 'turn')) chiediSolver(c, sit);
+  if (!multi && sit.strada === 'flop') chiediLibreria(c, sit);
   return c;
+}
+
+// Flop testa a testa: se nella libreria c'è un flop risolto vicino, la strategia viene da lì.
+function chiediLibreria(c, sit) {
+  strategiaFlopDaLibreria(sit, { base: './dati/flop/' }).then((res) => {
+    if (!res || !res.freq || !res.azioni?.length) return;
+    if (S.corrente !== c || S.risposta) return;
+    c.azioni = res.azioni;
+    c.freq = res.freq;
+    c.spiegazione = spiegaLibreria(res, c.spiegazione);
+    c.daSolver = true;
+    if (S.schermata === 'allena') disegna();
+  }).catch(() => {});
+}
+
+function spiegaLibreria(res, prima) {
+  const flop = res.esatto ? 'questo flop' : `un flop molto simile (${res.flopUsato})`;
+  return `Strategia del solver presa dalla libreria dei flop risolti: ${flop}, calcolato di notte con i range di questa situazione. ${prima || ''}`;
 }
 
 function chiediSolver(c, sit) {
@@ -634,7 +682,8 @@ function prossimoRipasso() {
 // ------------------------------------------------------------------ mano completa
 function iniziaMano() {
   const pos = S.casuale ? 'tutte' : S.filtri.mano.posizione;
-  S.mano = nuovaMano({ heroPos: pos === 'tutte' ? null : pos });
+  const stack = S.casuale ? 100 : Number(S.filtri.mano.stack) || 100;
+  S.mano = nuovaMano({ heroPos: pos === 'tutte' ? null : pos, stack });
   S.decisioniMano = [];
   S.passoMano = preparaPasso(avanza(S.mano));
   S.risposta = null;
@@ -647,6 +696,17 @@ function iniziaMano() {
 function preparaPasso(p) {
   if (p.tipo !== 'decisione') return p;
   if (p.fase === 'preflop' && p.spot && p.mano) p.spiegazione = spiegaPreflop(p.spot, p.mano, p.freqGTO);
+  if (p.fase === 'flop' && p.sit && (p.numeroGiocatori || 2) === 2) {
+    strategiaFlopDaLibreria(p.sit, { base: './dati/flop/' }).then((res) => {
+      if (!res?.freq || S.passoMano !== p || S.risposta) return;
+      const ids = new Set(p.azioni.map((a) => a.id));
+      if (!Object.keys(res.freq).every((k) => ids.has(k) || res.freq[k] < 0.005)) return;
+      p.freqGTO = Object.fromEntries(p.azioni.map((a) => [a.id, res.freq[a.id] || 0]));
+      p.spiegazione = spiegaLibreria(res, p.spiegazione);
+      p.daSolver = true;
+      if (S.schermata === 'mano') disegna();
+    }).catch(() => {});
+  }
   if ((p.fase === 'river' || p.fase === 'turn') && p.sit) {
     p.inAttesa = true;
     const etichette = Object.fromEntries(p.azioni.map((a) => [a.id, a.etichetta]));
@@ -777,7 +837,8 @@ function fineManoHtml(p, heroPos, mie) {
 // ------------------------------------------------------------------ range
 function rangeSchermata() {
   const v = S.rangeVista;
-  const tutti = spotValidi();
+  const stack = leggiStack(v.stack) ?? 100;
+  const tutti = spotDelloStack(stack);
   const tipi = ['rfi', 'vsOpen', 'vs3bet', 'vs4bet', 'squeeze', 'vsSqueeze'];
   const heroPossibili = [...new Set(tutti.filter((s) => s.tipo === v.tipo).map((s) => s.hero))];
   if (!heroPossibili.includes(v.hero)) v.hero = heroPossibili[0];
@@ -795,6 +856,7 @@ function rangeSchermata() {
   const pct = (az) => percentuale(rangeDopo(spot, az)).toFixed(1);
   return `${barraSu('Tabelle range')}
   <main class="scegli">
+    <div class="chips chips-stack">${chipStackPreflop('range.stack', v.stack)}</div>
     <div class="chips">${tipi.map((t) => chip('range.tipo', t, TIPI[t], v.tipo === t)).join('')}</div>
     <h3>Tu sei</h3>
     <div class="chips">${heroPossibili.map((p) => chip('range.hero', p, p, v.hero === p)).join('')}</div>
@@ -802,7 +864,7 @@ function rangeSchermata() {
     <p class="aiuto">${descriviSpot(spot)}</p>
     ${legenda(spot)}
     ${griglia(strat.freq, null, rangeDiArrivo(spot))}
-    <p class="aiuto">${strat.azioni.filter((a) => a !== 'fold').map((a) => `${a === 'raise' ? nomeRilancio(v.tipo) : v.tipo === 'squeeze' ? 'Overcall' : 'Call'}: ${pct(a)}%`).join(' · ')} delle mani</p>
+    <p class="aiuto">${strat.azioni.filter((a) => a !== 'fold').map((a) => `${a === 'raise' ? nomeRilancio(v.tipo, spot) : v.tipo === 'squeeze' ? 'Overcall' : 'Call'}: ${pct(a)}%`).join(' · ')} delle mani</p>
   </main>`;
 }
 

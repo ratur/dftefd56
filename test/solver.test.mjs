@@ -253,5 +253,69 @@ sezione('Worker');
   verifica(clonabile, 'soluzione.dati è clonabile (structured clone)');
 }
 
+// ---------------------------------------------------------------------------
+// Bottoni dell'app = azioni del solver nel nodo dell'eroe (taglie di src/allenamento/solver.js,
+// regole di src/postflop/misure.js), sugli spot dei generatori e della mano completa, con rilanci.
+
+sezione('Coerenza bottoni ↔ solver (turn e river)');
+{
+  const { parametri, percorsoDa } = await import('../src/allenamento/solver.js');
+  const { generaSpotPostflop, strategiaPostflop } = await import('../src/postflop/strategia.js');
+  const { risolviStrade, strategiaPerManoStrade } = await import('../src/solver/strade.js');
+  const { nuovaMano, avanza, agisciHero } = await import('../src/mano/simula.js');
+  let a = 0x5eed;
+  const rng = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  // costruisce l'albero (poche iterazioni: conta solo la forma) e legge le azioni del nodo dell'eroe
+  const azioniSolver = (sit) => {
+    const par = { ...parametri(sit), iterazioni: 1, tempoMax: 60000, obiettivo: 0 };
+    const percorso = percorsoDa(sit);
+    if (!percorso) return null;
+    if (sit.strada === 'river') {
+      const sol = risolviRiver(par);
+      return strategiaPerMano({ soluzione: sol, percorso, mie: sit.mie }).azioni.map((x) => x.id);
+    }
+    const sol = risolviStrade({ ...par, campionamento: { turn: 1 } });
+    return strategiaPerManoStrade({ soluzione: sol, percorso, mie: sit.mie }).azioni.map((x) => x.id);
+  };
+  let n = 0, uguali = 0, controRilancio = 0;
+  const diversi = [];
+  const prova = (sit, idsApp) => {
+    let ids;
+    try { ids = azioniSolver(sit); } catch (e) { ids = 'errore: ' + e.message; }
+    if (ids === null) return;
+    n++;
+    if (sit.daPagare > 0 && sit.rilanci >= 1) controRilancio++;
+    if (Array.isArray(ids) && ids.join() === idsApp.join()) uguali++;
+    else if (diversi.length < 5) diversi.push(sit.strada + ' ' + sit.board.join('') + ' ' + JSON.stringify(percorsoDa(sit)) + ' app ' + idsApp.join() + ' / solver ' + ids);
+  };
+  for (let i = 0; i < 32; i++) {
+    const strada = i % 2 ? 'river' : 'turn';
+    // tutti gli stack dell'app, piatti singoli e 3bet, con e senza rilancio davanti
+    const stack = [100, 40, 60, 150][(i >> 1) % 4];
+    const sp = generaSpotPostflop(rng, { strada, stack, ...(i % 3 === 0 ? { rilancio: true } : {}), ...(i % 5 === 2 ? { tipoPiatto: '3bet' } : {}) });
+    prova(sp.sit, strategiaPostflop(sp.sit, { veloce: true }).azioni.map((x) => x.id));
+  }
+  // mano completa: le azioni offerte all'eroe al turn e al river testa a testa
+  let decisioniMano = 0;
+  for (let m = 0; m < 400 && decisioniMano < 16; m++) {
+    const stato = nuovaMano({ rng, stack: [40, 100, 60, 150][m % 4] });
+    for (let k = 0; k < 40; k++) {
+      const r = avanza(stato);
+      if (r.tipo === 'fine') break;
+      if ((r.fase === 'turn' || r.fase === 'river') && r.numeroGiocatori === 2 && decisioniMano < 16) {
+        decisioniMano++;
+        prova(r.sit, r.azioni.map((x) => x.id));
+      }
+      const ids = r.azioni.map((x) => x.id);
+      const scelta = ids.includes('raise') && rng() < 0.3 ? 'raise' : ids.reduce((b, x) => (r.freqGTO[x] > r.freqGTO[b] ? x : b), ids[0]);
+      agisciHero(stato, scelta);
+    }
+  }
+  console.log(`  ${uguali}/${n} nodi con le stesse azioni (${controRilancio} di fronte a un rilancio)`);
+  for (const d of diversi) console.log('  diverso: ' + d);
+  verifica(n >= 30 && uguali === n, `bottoni dell'app uguali alle azioni del solver (${uguali}/${n})`);
+  verifica(controRilancio > 0, 'provati anche nodi di fronte a un rilancio');
+}
+
 console.log(`\n${ok} verifiche passate, ${ko} fallite`);
 if (ko) process.exit(1);

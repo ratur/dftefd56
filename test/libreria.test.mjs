@@ -199,11 +199,33 @@ const opz = { base: BASE, leggi, strategiaDaEstratto: motore.strategiaDaEstratto
 const sitBase = (x) => ({
   board: ['Kd', '7c', '4h'], strada: 'flop', pot: CFG.pot, stack: CFG.stack, daPagare: 0, puntataVillain: 0, tipoPiatto: 'singolo', ...x,
 });
+// Una mano che ARRIVA davvero al nodo (nel gioco ridotto del test alcune mani non ci arrivano mai,
+// per es. 77 non fa mai check su K74: l'estratto le pota e la libreria giustamente non le trova),
+// riportata dai semi canonici a quelli del board del test.
+const FC = formaCanonica(['Kd', '7c', '4h']);
+const INVERSA = Object.fromEntries(Object.entries(FC.semi).map(([a, b]) => [b, a]));
+function manoNelNodo(chiave, preferite = []) {
+  const nodo = dec.nodi[chiave];
+  if (!nodo) return null;
+  const chiavi = Object.keys(nodo.freq);
+  const k = chiavi.find((c) => preferite.includes(c[0] + c[2])) || chiavi[0];
+  return [k.slice(0, 2), k.slice(2, 4)].map((c) => c[0] + INVERSA[c[1]]);
+}
 const casi = [
   ['BB fuori posizione, parla per primo', sitBase({ mie: ['Qc', 'Kh'], heroPos: 'BB', villainPos: 'BTN', ruolo: 'difensore', inPosizione: false }), []],
   ['BTN dopo il check', sitBase({ mie: ['Ac', 'Ad'], heroPos: 'BTN', villainPos: 'BB', ruolo: 'aggressore', inPosizione: true }), ['check']],
   ['BTN contro una puntata piccola', sitBase({ mie: ['Jc', 'Kh'], heroPos: 'BTN', villainPos: 'BB', ruolo: 'aggressore', inPosizione: true, daPagare: 1.8, puntataVillain: 1.8 }), ['bet33']],
-  ['BB dopo check e puntata grande', sitBase({ mie: ['7d', '7h'], heroPos: 'BB', villainPos: 'BTN', ruolo: 'difensore', inPosizione: false, daPagare: 4.1, puntataVillain: 4.1 }), ['check', 'bet75']],
+  ['BB dopo check e puntata grande', sitBase({ mie: manoNelNodo('check,bet75', ['77', 'KQ']), heroPos: 'BB', villainPos: 'BTN', ruolo: 'difensore', inPosizione: false, daPagare: 4.1, puntataVillain: 4.1 }), ['check', 'bet75']],
+  // con la storia del flop (azioniStrada, come la scrivono generatori e simulazione)
+  ['BTN di fronte al check-raise (azioniStrada)', sitBase({
+    mie: manoNelNodo('check,bet33,raise', ['AA', 'KJ']), heroPos: 'BTN', villainPos: 'BB', ruolo: 'aggressore', inPosizione: true,
+    pot: CFG.pot + 3.6, stack: CFG.stack - 1.8, daPagare: 3.6, puntataVillain: 5.4, rilanci: 1, potInizio: CFG.pot, stackInizio: CFG.stack,
+    azioniStrada: [{ pos: 'BB', id: 'check', importo: 0 }, { pos: 'BTN', id: 'bet33', importo: 1.8 }, { pos: 'BB', id: 'raise', importo: 5.4 }],
+  }), ['check', 'bet33', 'raise']],
+  ['BB contro una puntata di misura diversa (3.5bb → la più vicina)', sitBase({
+    mie: manoNelNodo('check,bet75', ['KQ', '77']), heroPos: 'BB', villainPos: 'BTN', ruolo: 'difensore', inPosizione: false, daPagare: 3.5, puntataVillain: 3.5,
+    azioniStrada: [{ pos: 'BB', id: 'check', importo: 0 }, { pos: 'BTN', id: 'bet50', importo: 3.5 }],
+  }), ['check', 'bet75']],
 ];
 for (const [nome, sit, percorsoAtteso] of casi) {
   const r = await strategiaFlopDaLibreria(sit, opz);
@@ -243,6 +265,16 @@ for (const [nome, sit, percorsoAtteso] of casi) {
 }
 controlla(puntataPiuVicina(['fold', 'call', 'bet33', 'bet75', 'allin'], 3.5, 5.5, 97.5) === 'bet75', '3.5bb su 5.5 → bet75');
 controlla(puntataPiuVicina(['check', 'bet33', 'bet75', 'allin'], 60, 5.5, 97.5) === 'allin', '60bb su 5.5 → allin');
+{
+  // il nodo di chi non è l'eroe non si usa; una 3bet sul flop (non risolta) → null
+  const s = sitBase({ mie: ['Qc', 'Kh'], heroPos: 'BB', villainPos: 'BTN', ruolo: 'difensore', inPosizione: false, percorsoFlop: ['check'] });
+  controlla(await strategiaFlopDaLibreria(s, opz) === null, 'percorso che porta al nodo dell\'avversario → null');
+  const tre = sitBase({
+    mie: ['Qc', 'Kh'], heroPos: 'BB', villainPos: 'BTN', ruolo: 'difensore', inPosizione: false, daPagare: 10.8, puntataVillain: 16.2, rilanci: 2,
+    azioniStrada: [{ pos: 'BB', id: 'check', importo: 0 }, { pos: 'BTN', id: 'bet33', importo: 1.8 }, { pos: 'BB', id: 'raise', importo: 5.4 }, { pos: 'BTN', id: 'raise', importo: 16.2 }],
+  });
+  controlla(await strategiaFlopDaLibreria(tre, opz) === null, 'di fronte a una 3bet sul flop (non risolta) → null');
+}
 svuotaCacheLibreria();
 
 // ---------------------------------------------------------------------------
@@ -256,15 +288,34 @@ sezione('Configurazioni uguali a quelle dell\'app (spot.js)');
     const spot = generaSpotPostflop(r, { strada: 'flop' });
     if (spot.sit.strada !== 'flop') continue;
     n++;
-    const nome = configurazioneDa({ ...spot.sit, heroPos: spot.heroPos, villainPos: spot.villainPos });
+    // heroPos e villainPos stanno nella sit (servono a strategiaFlopDaLibreria)
+    const nome = configurazioneDa(spot.sit);
     const c = cfgs.get(nome);
     viste.add(nome);
-    if (c && Math.abs(c.pot - spot.sit.pot) < 1e-6 && Math.abs(c.stack - spot.sit.stack) < 1e-6 &&
+    if (spot.sit.heroPos !== spot.heroPos || spot.sit.villainPos !== spot.villainPos) { n++; continue; }
+    if (c && Math.abs(c.pot - spot.sit.potInizio) < 1e-6 && Math.abs(c.stack - spot.sit.stackInizio) < 1e-6 &&
       (spot.sit.inPosizione ? c.ip === spot.heroPos : c.oop === spot.heroPos)) coerenti++;
     else if (n - coerenti <= 3) console.log('  diverso: ' + nome + ' pot ' + spot.sit.pot + ' stack ' + spot.sit.stack + (c ? ' (libreria ' + c.pot + '/' + c.stack + ')' : ' (configurazione sconosciuta)'));
   }
   console.log('  configurazioni viste: ' + [...viste].join(', '));
   controlla(coerenti === n, 'piatto, stack e posizioni coincidono (' + coerenti + '/' + n + ')');
+}
+{
+  // le misure della libreria sono quelle che l'app propone al flop
+  const { TAGLIE_LIBRERIA, MAX_RILANCI_LIBRERIA, misurePuntata } = await import('../src/postflop/misure.js');
+  const { taglieLibreria } = await import('../tools/flop.mjs');
+  const t = taglieLibreria();
+  controlla(JSON.stringify(t.taglie.flop.bet) === JSON.stringify(misurePuntata('flop')) && t.taglie === TAGLIE_LIBRERIA && t.maxRilanci === MAX_RILANCI_LIBRERIA,
+    'tools/flop.mjs risolve con le misure del flop dell\'app (' + JSON.stringify(t.taglie.flop) + ', rilanci ' + JSON.stringify(t.maxRilanci) + ')');
+  const r = rngSeme(9);
+  let ok = true;
+  for (let i = 0; i < 40; i++) {
+    const sp = generaSpotPostflop(r, { strada: 'flop' });
+    const { strategiaPostflop } = await import('../src/postflop/strategia.js');
+    const ids = strategiaPostflop(sp.sit, { veloce: true }).azioni.map((a) => a.id).filter((id) => /^bet/.test(id));
+    if (ids.some((id) => !TAGLIE_LIBRERIA.flop.bet.map((f) => 'bet' + Math.round(f * 100)).includes(id))) ok = false;
+  }
+  controlla(ok, 'al flop l\'app propone solo le misure della libreria');
 }
 
 console.log('\n' + (falliti ? 'FALLITI ' + falliti + ', ' : '') + 'passati ' + passati);

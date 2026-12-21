@@ -152,9 +152,9 @@ console.log('4) generaSpotPostflop: 200 spot');
     const st = strategiaPostflop(s, { veloce: true, rng: r });
     const ids = st.azioni.map(a => a.id);
     if (Math.abs(somma(st.freq) - 1) > 1e-6) errs.push('freq');
-    if (s.daPagare === 0 && (!ids.includes('check') || ids.some(x => !['check', 'bet33', 'bet75', 'allin'].includes(x)))) errs.push('azioni senza puntata');
-    if (s.daPagare > 0 && (!ids.includes('fold') || !ids.includes('call') || ids.some(x => !['fold', 'call', 'raise'].includes(x)))) errs.push('azioni con puntata');
-    if (st.azioni.some(a => !(a.importo >= 0) || a.importo > s.stack + 1e-9)) errs.push('importi');
+    if (s.daPagare === 0 && (!ids.includes('check') || ids.some(x => !['check', 'bet33', 'bet50', 'bet75', 'bet125', 'allin'].includes(x)))) errs.push('azioni senza puntata');
+    if (s.daPagare > 0 && (!ids.includes('fold') || !ids.includes('call') || ids.some(x => !['fold', 'call', 'raise', 'allin'].includes(x)))) errs.push('azioni con puntata');
+    if (st.azioni.some(a => !(a.importo >= 0) || a.importo > s.stack + Math.max(0, s.puntataVillain - s.daPagare) + 1e-9)) errs.push('importi');
     if (errs.length) { errori++; if (errori <= 5) console.log('   spot non valido:', errs.join(', '), sp.descrizione); }
     conteggi[sp.strada]++; conteggi[s.ruolo]++; if (s.daPagare > 0) conteggi.faccia++; if (s.tipoPiatto === '3bet') conteggi['3bet']++;
     if (coerenzaSpiegazione(st) !== true) incoerenti++;
@@ -189,10 +189,13 @@ function coerenzaSpiegazione(st) {
   // la parte sulla mano, senza l'eventuale frase "spot misto"
   const mano = testo.split(' È uno spot misto')[0];
   const parte = mano.slice(mano.indexOf('Con '));
-  const vuole = { check: /check/, bet33: /piccol/, bet75: /grande/, allin: /all-in/, fold: /lascia/, call: /chiam/, raise: /rilanci/ }[top];
+  const vuole = { check: /check/, bet33: /piccol/, bet50: /metà piatto|media/, bet75: /grande/, bet125: /overbet/, allin: /all-in/, fold: /lascia/, call: /chiam/, raise: /rilanci/ }[top];
+  if (!vuole) return 'azione sconosciuta ' + top;
   if (!vuole.test(parte)) return 'manca ' + top;
-  if (top === 'bet33' && /grande/.test(parte)) return 'piccola ma dice grande';
-  if ((top === 'bet75' || top === 'allin') && /piccol/.test(parte)) return 'grande ma dice piccola';
+  if (top === 'bet33' && /grande|overbet/.test(parte)) return 'piccola ma dice grande';
+  if (top === 'bet50' && /piccol|grande|overbet/.test(parte)) return 'media ma dice un\'altra misura';
+  if ((top === 'bet75' || top === 'bet125' || top === 'allin') && /piccol/.test(parte)) return 'grande ma dice piccola';
+  if (top === 'bet75' && /overbet/.test(parte)) return 'grande ma dice overbet';
   if (top !== 'check' && /arrenditi|meglio check/.test(parte)) return 'dice check';
   const [, sec] = azioniOrdinate(st.freq);
   if (sec && sec[1] >= 0.2 && !testo.includes('spot misto')) return 'misto non detto';
@@ -233,6 +236,91 @@ console.log('7) Somme delle frequenze su spot casuali');
     if (Math.abs(somma(st.freq) - 1) > 1e-6 || Object.values(st.freq).some(x => x < 0)) ok = false;
   }
   controlla(ok, 'frequenze sempre >= 0 e con somma 1');
+}
+
+// ---------------------------------------------------------------------------
+console.log('8) Misure nuove (50%, overbet), rilanci fino a 2, stack');
+{
+  const { misurePuntata, azioniPossibili, MAX_RILANCI } = await import('../src/postflop/misure.js');
+  const secco = texture(['Kh', '7d', '2c']), bagnato = texture(['Th', '9h', '8c', '2d']);
+  controlla(misurePuntata('flop', secco).join() === '0.33,0.75', 'flop: 33% e 75%');
+  controlla(misurePuntata('turn', secco).join() === '0.33,0.75,1.25', 'turn singolo secco: 33/75/125');
+  controlla(misurePuntata('turn', bagnato).join() === '0.5,0.75,1.25', 'turn bagnato: 50/75/125');
+  controlla(misurePuntata('river', secco, '3bet').join() === '0.5,0.75,1.25', 'river 3bet: 50/75/125');
+  controlla(MAX_RILANCI === 2, 'al massimo 2 rilanci per strada');
+  // nodi: SPR alto senza all-in; SPR basso con all-in; dopo 2 rilanci solo fold/call
+  const ids = (x) => azioniPossibili(x).map((a) => a.id).join();
+  controlla(ids({ pot: 20, stack: 85, daPagare: 0, strada: 'river', tex: secco }) === 'check,bet33,bet75,bet125', 'river SPR alto: ' + ids({ pot: 20, stack: 85, daPagare: 0, strada: 'river', tex: secco }));
+  controlla(ids({ pot: 20, stack: 30, daPagare: 0, strada: 'river', tex: secco }) === 'check,bet33,bet75,bet125,allin', 'river SPR 1.5: anche l\'all-in');
+  controlla(ids({ pot: 20, stack: 24, daPagare: 0, strada: 'river', tex: secco }) === 'check,bet33,bet75,allin', 'river SPR 1.2: la 125% diventa all-in');
+  controlla(ids({ pot: 20, stack: 85, daPagare: 15, puntataVillain: 15, rilanci: 0, strada: 'river', tex: secco }) === 'fold,call,raise', 'contro puntata: fold, call, rilancio 3x');
+  controlla(ids({ pot: 20, stack: 85, daPagare: 30, puntataVillain: 45, rilanci: 1, strada: 'river', tex: secco }).startsWith('fold,call,'), 'contro un rilancio: si può fare 3bet');
+  controlla(ids({ pot: 20, stack: 50, daPagare: 90, puntataVillain: 135, rilanci: 2, strada: 'river', tex: secco }) === 'fold,call', 'dopo 2 rilanci solo fold o call');
+  const r3 = azioniPossibili({ pot: 9.1, stack: 95.7, daPagare: 3.6, puntataVillain: 5.4, rilanci: 1, strada: 'flop', tex: secco }).find((a) => a.id === 'raise');
+  controlla(r3 && Math.abs(r3.importo - 16.2) < 0.06 && /3bet a/.test(r3.etichetta), 'la 3bet è 3x il rilancio: ' + (r3 && r3.etichetta));
+
+  // overbet di range al river sui board dove chi punta ha le nut
+  const bbR = { ...base, board: ['Kh', '7d', '2c', '4s', '9h'], strada: 'river', pot: 20, stack: 85, ruolo: 'aggressore', inPosizione: true, rangeHero: BTN, rangeVillain: BB };
+  const fr = freqRange(bbR, BTN);
+  console.log('   river K7249, BTN dopo check: ' + JSON.stringify(Object.fromEntries(Object.entries(fr).map(([k, v]) => [k, f2(v)]))));
+  controlla(fr.bet125 > 0.01, 'il BTN usa l\'overbet al river');
+  const nut = strategiaPostflop({ ...bbR, mie: ['Kc', 'Kd'] });
+  controlla((nut.freq.bet125 || 0) + (nut.freq.bet75 || 0) > 0.5, 'set top al river: punta grande o overbet ' + JSON.stringify(nut.freq));
+
+  // di fronte al check-raise: il range che rilancia ancora è molto forte
+  const sitBTN = (mie) => ({ mie, board: ['Kh', '7d', '2c'], strada: 'flop', pot: 9.1, stack: 95.7, daPagare: 3.6, puntataVillain: 5.4, ruolo: 'aggressore', inPosizione: true,
+    rangeHero: BTN, rangeVillain: BB, tipoPiatto: 'singolo', rilanci: 1, heroPos: 'BTN', villainPos: 'BB', potInizio: 5.5, stackInizio: 97.5,
+    azioniStrada: [{ pos: 'BB', id: 'check', importo: 0 }, { pos: 'BTN', id: 'bet33', importo: 1.8 }, { pos: 'BB', id: 'raise', importo: 5.4 }] });
+  let w = 0, rilancia = 0;
+  for (const m in BTN) for (const c of comboDi(m, ['Kh', '7d', '2c'])) {
+    const st = strategiaPostflop(sitBTN(c), { veloce: true });
+    rilancia += ((st.freq.raise || 0) + (st.freq.allin || 0)) * BTN[m]; w += BTN[m];
+  }
+  const s0 = sitBTN(null);
+  const eqTre = statisticheRange(restringiRange(BTN, ['Kh', '7d', '2c'], s0, 'raise'), ['Kh', '7d', '2c']).media;
+  const eqTutto = statisticheRange(BTN, ['Kh', '7d', '2c']).media;
+  console.log('   BTN contro check-raise: 3bet ' + f2(rilancia / w) + ', equity del range che fa 3bet ' + eqTre.toFixed(2) + ' (range intero ' + eqTutto.toFixed(2) + ')');
+  controlla(rilancia / w < 0.08, 'la 3bet postflop è rara (' + f2(rilancia / w) + ')');
+  controlla(eqTre > 0.8, 'il range che fa 3bet postflop è molto forte (' + eqTre.toFixed(2) + ')');
+  const set = strategiaPostflop(sitBTN(['7s', '7h']));
+  controlla((set.freq.raise || 0) + (set.freq.allin || 0) > 0.1 && /rilanciato/.test(set.spiegazione), 'col set si rilancia a volte: ' + JSON.stringify(set.freq));
+  const aria = strategiaPostflop(sitBTN(['5s', '4s']));
+  controlla(aria.freq.fold > 0.8, 'con aria contro il check-raise si lascia');
+  // di fronte a una 3bet: niente più rilanci, spiegazione giusta
+  const sit3 = { ...sitBTN(['Qh', 'Qd']), inPosizione: false, ruolo: 'difensore', heroPos: 'BB', villainPos: 'BTN', rangeHero: BB, rangeVillain: BTN,
+    pot: 5.5 + 10.8, stack: 92.1, daPagare: 10.8, puntataVillain: 16.2, rilanci: 2,
+    azioniStrada: [{ pos: 'BB', id: 'check', importo: 0 }, { pos: 'BTN', id: 'bet33', importo: 1.8 }, { pos: 'BB', id: 'raise', importo: 5.4 }, { pos: 'BTN', id: 'raise', importo: 16.2 }] };
+  const st3 = strategiaPostflop(sit3);
+  controlla(st3.azioni.map((a) => a.id).join() === 'fold,call' && /3bet/.test(st3.spiegazione), 'di fronte alla 3bet solo fold/call: ' + st3.spiegazione);
+
+  // generatore: filtro rilancio e filtro stack
+  const r = rngSeme(777);
+  let conRil = 0;
+  for (let i = 0; i < 20; i++) {
+    const sp = generaSpotPostflop(r, { rilancio: true });
+    if (sp.sit.daPagare > 0 && sp.sit.rilanci >= 1) conRil++;
+  }
+  controlla(conRil >= 15, 'il filtro rilancio dà spot di fronte a un rilancio (' + conRil + '/20)');
+  for (const S of [40, 60, 150]) {
+    const sp = generaSpotPostflop(r, { stack: S, strada: 'flop' });
+    controlla(sp.stackIniziale === S && sp.sit.stackInizio < S && sp.sit.stackInizio > S - 30, 'stack ' + S + ': ' + sp.sit.stackInizio + 'bb a inizio flop');
+  }
+  const d100 = generaSpotPostflop(r, {});
+  controlla(d100.stackIniziale === 100, 'senza filtro lo stack è 100');
+  let allin40 = 0;
+  for (let i = 0; i < 30; i++) {
+    const sp = generaSpotPostflop(r, { stack: 40, tipoPiatto: '3bet' });
+    if (strategiaPostflop(sp.sit, { veloce: true }).azioni.some((a) => a.id === 'allin')) allin40++;
+  }
+  controlla(allin40 > 10, 'con 40bb in un 3bet pot l\'all-in compare spesso (' + allin40 + '/30)');
+  // tutte le strade con misure del nodo uguali a misure.js
+  let fuori = 0;
+  for (let i = 0; i < 150; i++) {
+    const sp = generaSpotPostflop(r, { strada: ['flop', 'turn', 'river'][i % 3] });
+    const atteso = azioniPossibili({ ...sp.sit, tex: texture(sp.sit.board), multi: false }).map((a) => a.id).join();
+    if (strategiaPostflop(sp.sit, { veloce: true }).azioni.map((a) => a.id).join() !== atteso) fuori++;
+  }
+  controlla(fuori === 0, 'le azioni della strategia sono quelle di misure.js (' + fuori + ' diverse)');
 }
 
 console.log('\n' + passati + ' controlli passati, ' + falliti + ' falliti');

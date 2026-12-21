@@ -43,7 +43,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { configurazioni, SOTTOINSIEME } from './flop.mjs';
+import { configurazioni, SOTTOINSIEME, taglieLibreria } from './flop.mjs';
 import { comprimiEstratto, formaCanonica, carteDiFlop } from '../src/solver/libreria.js';
 
 const QUI = path.dirname(fileURLToPath(import.meta.url));
@@ -65,8 +65,9 @@ if (!isMainThread) {
       const parametri = {
         board: carteDiFlop(lavoro.flop), rangeOOP: c.rangeOOP, rangeIP: c.rangeIP, pot: c.pot, stack: c.stack,
         tempoMax: lavoro.tempo * 1000, obiettivo: lavoro.obiettivo,
-        // albero ridotto: al river niente rilanci (misurato: ~1,5% in 15 min invece di 61% in 5)
-        maxRilanci: { flop: 1, turn: 1, river: 0 },
+        // le misure che l'app propone al flop (src/postflop/misure.js) e albero ridotto: al river
+        // niente rilanci (misurato: ~1,5% in 15 min invece di 61% in 5)
+        ...taglieLibreria(),
       };
       if (lavoro.iterazioni) parametri.iterazioni = lavoro.iterazioni;
       if (lavoro.campionamento) parametri.campionamento = { turn: lavoro.campionamento };

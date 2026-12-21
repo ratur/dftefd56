@@ -217,6 +217,8 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .az-call, .az-bet33 { background: #1f5a3a; border-color: #2e7a51; }
 .az-raise, .az-bet75 { background: #6e2422; border-color: #9a3532; }
 .az-allin { background: #4f2069; border-color: #73309a; }
+.az-bet50 { background: #5a4a17; border-color: #82701f; }
+.az-bet125 { background: #7a3412; border-color: #a64c1d; }
 
 .risposta { margin-top: 12px; border-radius: 16px; padding: 12px; background: var(--pannello); border: 2px solid var(--linea); animation: sale .25s ease-out; }
 @keyframes sale { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -385,3 +387,7 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .personalizza .anteprima-tema { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 6px 0 4px; }
 .personalizza .anteprima-tema .avatar { width: 46px; height: 46px; font-size: 28px; }
 .personalizza .mini-feltro { position: relative; inset: auto; width: 120px; height: 64px; border-radius: 50% / 46%; flex: none; }
+/* stack preflop: chip in cima alle tabelle range e indicatore nella legenda */
+.chips.chips-stack { margin-bottom: 10px; }
+.chips.chips-stack .chip { padding: 6px 11px; font-size: 13px; }
+.legenda .legenda-stack { margin-left: auto; color: var(--oro); font-weight: 600; }

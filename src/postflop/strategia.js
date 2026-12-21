@@ -23,24 +23,34 @@
 // Convenzione sui range: {mano: peso} con peso = probabilità che OGNI combo di quella mano sia
 // nel range (0..1). Le combo bloccate dal board le toglie chi usa il range (equity, comboDi...).
 
+//
+// Misure (vedi misure.js, le stesse del solver): al flop 33% e 75%; al turn e al river 33%, 75% e
+// overbet 125% (50% al posto del 33% nei piatti 3bet e sui board bagnati); all-in quando lo stack
+// è al massimo 2 volte il piatto. Di fronte a una puntata: fold, call, rilancio a 3x e all-in
+// (con SPR basso), fino a 2 rilanci per strada. Il range che rilancia un rilancio (3bet
+// postflop) è molto forte: quasi solo mani al top, qualche progetto forte al flop.
+//
+// Campi in più della `sit` (facoltativi): rilanci (quanti rilanci ci sono già stati sulla strada;
+// se manca: 1 se l'eroe aveva già puntato, altrimenti 0), azioniStrada ([{pos, id, importo}],
+// le azioni della strada in ordine, importo = totale messo sulla strada), potInizio e
+// stackInizio (piatto e stack effettivo a inizio strada), heroPos, villainPos.
+
 import { RANGHI, comboDi } from '../motore/carte.js';
 import { classificaMano, equity } from '../motore/valuta.js';
 import { texture, valoreRango, cartaBella } from './texture.js';
+import {
+  azioniPossibili, misurePuntata, frazioneDi, ePuntata, idEquivalente, aggressivaPiuVicina, formattaBB,
+} from './misure.js';
 
 export { texture } from './texture.js';
 export { generaSpotPostflop } from './spot.js';
+export { formattaBB, misurePuntata, MAX_RILANCI } from './misure.js';
 
 // ---------------------------------------------------------------------------
 // Utilità
 
 const sig = (x) => 1 / (1 + Math.exp(-x));
 const lim = (x, a, b) => (x < a ? a : x > b ? b : x);
-const arr1 = (x) => Math.round(x * 10) / 10;
-
-export function formattaBB(x) {
-  const r = arr1(x);
-  return (Number.isInteger(r) ? String(r) : r.toFixed(1)) + 'bb';
-}
 
 const R_IDX = {};
 for (let i = 0; i < RANGHI.length; i++) R_IDX[RANGHI[i]] = i + 2;
@@ -280,11 +290,16 @@ function contesto(sit) {
     adv = aggr ? (tex.alta && !tex.bagnato ? 0.5 : tex.bagnato && !tex.alta ? 0 : 0.25) : -0.25;
     nutAdv = aggr ? (tex.bagnato && !tex.alta ? -0.1 : 0.1) : 0;
   }
+  const daPagare = sit.daPagare || 0;
+  const puntataVillain = sit.puntataVillain || daPagare;
+  const heroBet = daPagare > 0 ? Math.max(0, puntataVillain - daPagare) : 0;
   return {
     tex, strada, adv, nutAdv, sH, sV,
     pot: sit.pot, stack: sit.stack,
-    daPagare: sit.daPagare || 0,
-    puntataVillain: sit.puntataVillain || sit.daPagare || 0,
+    daPagare,
+    puntataVillain,
+    heroBet,
+    rilanci: Number.isFinite(sit.rilanci) ? sit.rilanci : heroBet > 0 ? 1 : 0,
     inPos: !!sit.inPosizione,
     ruolo: sit.ruolo,
     tipoPiatto: sit.tipoPiatto || 'singolo',
@@ -292,37 +307,44 @@ function contesto(sit) {
 }
 
 // ---------------------------------------------------------------------------
-// Azioni disponibili
+// Azioni disponibili (le regole sono in misure.js, uguali a quelle del solver)
 
 export function azioniDisponibili(ctx) {
-  const { pot, stack, daPagare } = ctx;
-  const azioni = [];
-  if (daPagare <= 0) {
-    azioni.push({ id: 'check', etichetta: 'Check', importo: 0 });
-    const b33 = arr1(pot * 0.33), b75 = arr1(pot * 0.75);
-    if (b33 < stack) azioni.push({ id: 'bet33', etichetta: 'Punta 33% (' + formattaBB(b33) + ')', importo: b33 });
-    if (b75 < stack) azioni.push({ id: 'bet75', etichetta: 'Punta 75% (' + formattaBB(b75) + ')', importo: b75 });
-    if (stack > 0 && stack <= pot * 1.1) azioni.push({ id: 'allin', etichetta: 'All-in (' + formattaBB(stack) + ')', importo: arr1(stack) });
-  } else {
-    azioni.push({ id: 'fold', etichetta: 'Fold', importo: 0 });
-    const c = Math.min(daPagare, stack);
-    azioni.push({ id: 'call', etichetta: (c >= stack ? 'Call all-in ' : 'Call ') + formattaBB(c), importo: arr1(c) });
-    if (stack > daPagare) {
-      const base = ctx.puntataVillain || daPagare;
-      let a = 3 * base;
-      if (a >= stack * 0.6) {
-        a = stack;
-        azioni.push({ id: 'raise', etichetta: 'All-in (' + formattaBB(a) + ')', importo: arr1(a) });
-      } else {
-        azioni.push({ id: 'raise', etichetta: 'Rilancia a ' + formattaBB(a), importo: arr1(a) });
-      }
-    }
-  }
-  return azioni;
+  return azioniPossibili(ctx);
+}
+
+// Le misure di puntata presenti fra le azioni: piccola (< 60%), grande (60-100%), overbet (> 100%).
+function misureNelNodo(azioni) {
+  const p = azioni.map((a) => a.id).filter(ePuntata).sort((a, b) => frazioneDi(a) - frazioneDi(b));
+  return {
+    piccola: p.find((x) => frazioneDi(x) < 0.6) || null,
+    grande: p.find((x) => frazioneDi(x) >= 0.6 && frazioneDi(x) <= 1) || null,
+    over: p.find((x) => frazioneDi(x) > 1) || null,
+    allin: azioni.some((a) => a.id === 'allin'),
+  };
+}
+
+/**
+ * Divide la massa delle puntate fra le misure del nodo. m = { piccola, grande, over, allin }
+ * (masse); le misure che nel nodo non ci sono passano alla più vicina (un overbet diventato
+ * all-in va nell'all-in). → freq senza il check.
+ */
+function distribuisciPuntate(m, nodo, menu) {
+  let { piccola, grande, over, allin } = m;
+  const overDiventaAllin = menu.some((f) => f > 1) && nodo.allin;
+  if (!nodo.over) { if (overDiventaAllin) allin += over; else grande += over; over = 0; }
+  if (!nodo.grande) { if (nodo.over) over += grande; else if (nodo.allin) allin += grande; else piccola += grande; grande = 0; }
+  if (!nodo.piccola) { if (nodo.grande) grande += piccola; else if (nodo.over) over += piccola; else allin += piccola; piccola = 0; }
+  const freq = {};
+  if (nodo.piccola) freq[nodo.piccola] = piccola;
+  if (nodo.grande) freq[nodo.grande] = grande;
+  if (nodo.over) freq[nodo.over] = over;
+  if (nodo.allin) freq.allin = allin;
+  return freq;
 }
 
 // ---------------------------------------------------------------------------
-// Politica senza puntata da pagare: check / bet33 / bet75 / allin
+// Politica senza puntata da pagare: check / puntata piccola (33-50%) / grande (75%) / overbet / allin
 
 function politicaPuntata(h, ctx, azioni) {
   const { tex, strada, adv, nutAdv, inPos, ruolo } = ctx;
@@ -385,21 +407,37 @@ function politicaPuntata(h, ctx, azioni) {
 
   const pBet = mV + mB + mM;
   let grande = mV * gV + mB * gB + mM * gM;
-  let piccola = pBet - grande;
+  const piccola = pBet - grande;
 
-  // all-in (solo con stack corti rispetto al piatto)
-  const ha = id => azioni.some(a => a.id === id);
-  let allin = 0;
-  if (ha('allin')) {
-    const quota = (mV * sig((v - 0.8) / 0.04) * 0.6 + mB * 0.45) / Math.max(1e-9, mV + mB + mM);
-    allin = grande * lim(quota, 0, 1);
-    grande -= allin;
+  // overbet (turn e river): le mani quasi nut e i bluff migliori, più spesso quando il range ha
+  // più mani nut dell'avversario. Le mani medie non fanno mai overbet. I bluff seguono il valore
+  // (circa la stessa quota), così l'overbet resta bilanciato come la puntata grande.
+  let over = 0;
+  const nodo = misureNelNodo(azioni);
+  const menu = misurePuntata(strada, tex, ctx.tipoPiatto);
+  if (strada !== 'flop' && menu.some((f) => f > 1)) {
+    const Po = lim((strada === 'river' ? 0.45 : 0.3) + 0.55 * Math.max(0, nutAdv) - 0.3 * Math.max(0, -nutAdv)
+      + 0.1 * Math.max(0, adv) - (tex.accoppiato ? 0.06 : 0) + (inPos ? 0.04 : 0), 0, 0.8);
+    const qV = Po * sig((v - 0.85) / 0.03);
+    const qB = Math.min(0.9, Po * (strada === 'river' ? 0.85 : 0.45) * (h.blocker ? 1.2 : 1));
+    over = mV * gV * qV + mB * gB * qB;
+    grande -= over;
   }
-  if (!ha('bet75')) { allin += grande; grande = 0; }
-  if (!ha('bet33')) { if (ha('bet75')) grande += piccola; else allin += piccola; piccola = 0; }
 
-  const freq = { check: 1 - pBet, bet33: piccola, bet75: grande };
-  if (ha('allin')) freq.allin = allin;
+  // all-in (solo con stack corti rispetto al piatto): prende dalle puntate grandi
+  let allin = 0;
+  if (nodo.allin) {
+    const spr = ctx.stack / Math.max(ctx.pot, 1e-9);
+    const quota = lim((mV * sig((v - 0.8) / 0.04) * 0.6 + mB * 0.45) / Math.max(1e-9, mV + mB + mM), 0, 1) * lim(1.6 - 0.5 * spr, 0.5, 1);
+    const tot = grande + over;
+    if (tot > 0) {
+      allin = tot * quota;
+      grande -= allin * (grande / tot);
+      over -= allin * (over / tot);
+    }
+  }
+
+  const freq = { check: 1 - pBet, ...distribuisciPuntate({ piccola, grande, over, allin }, nodo, menu) };
 
   // categoria della mano, per la spiegazione
   const tipo = mV >= Math.max(mB, mM) && v >= Tv - 0.08 ? 'valore'
@@ -431,6 +469,14 @@ const SPINTA = {
   },
 };
 
+// In più, di fronte a un RILANCIO: chi rilancia ha un range molto più forte di chi punta
+// (quasi solo valore e progetti forti), quindi le mani medie perdono molta equity.
+const SPINTA_RILANCIO = {
+  flop: [[0, 0.05], [0.45, 0.12], [0.7, 0.2], [0.85, 0.12], [0.95, 0.03]],
+  turn: [[0, 0.05], [0.45, 0.12], [0.7, 0.22], [0.85, 0.15], [0.95, 0.04]],
+  river: [[0, 0.05], [0.45, 0.1], [0.7, 0.25], [0.85, 0.2], [0.95, 0.06]],
+};
+
 /** Stima veloce dell'equity contro il range che punta (senza Monte Carlo). */
 export function equityStimata(h, ctx) {
   const r = ctx.daPagare / Math.max(ctx.pot, 1e-9);
@@ -439,16 +485,43 @@ export function equityStimata(h, ctx) {
   const t = lim((r - 0.33) / 0.42, 0, 1);
   let spinta = (1 - t) * interpola(tab.p, base) + t * interpola(tab.g, base);
   if (r > 0.8) spinta += 0.04 * Math.min(r - 0.8, 1.5); // overbet / all-in: range più forte
+  const ril = ctx.rilanci || 0;
+  if (ril >= 1) spinta += interpola(SPINTA_RILANCIO[ctx.strada] || SPINTA_RILANCIO.flop, base) * (ril >= 2 ? 1.3 : 1);
   return lim(base - spinta, 0.01, 0.99);
 }
 
+/**
+ * Quanta parte dei rilanci va all-in quando ci sono sia il rilancio a 3x sia l'all-in: di più se
+ * dopo il 3x resterebbe poco dietro (il rilancio impegna comunque lo stack) e contro un rilancio.
+ */
+function quotaAllinRilancio(ctx) {
+  const a = 3 * (ctx.puntataVillain || ctx.daPagare);
+  const tetto = ctx.stack + ctx.heroBet;
+  const potDopo = Math.max(1e-9, ctx.pot - 2 * ctx.heroBet + 2 * a);
+  const sprDopo = Math.max(0, tetto - a) / potDopo;
+  return lim(0.15 + 0.7 * (1 - sprDopo) + (ctx.rilanci >= 1 ? 0.25 : 0), 0.1, 0.95);
+}
+
+/** Divide la frequenza dei rilanci fra 'raise' (3x) e 'allin'. */
+export function dividiRilancio(pR, ctx, azioni) {
+  const raise = azioni.some((a) => a.id === 'raise'), allin = azioni.some((a) => a.id === 'allin');
+  const out = {};
+  if (raise && allin) {
+    const q = quotaAllinRilancio(ctx);
+    out.allin = pR * q;
+    out.raise = pR - out.allin;
+  } else if (allin) out.allin = pR;
+  else if (raise) out.raise = pR;
+  return out;
+}
+
 function politicaRisposta(h, ctx, azioni, eqVs) {
-  const { strada, tex, inPos, pot, stack } = ctx;
+  const { strada, tex, inPos, pot, stack, rilanci } = ctx;
   const v = h.v, d = h.d;
   const daPagare = Math.min(ctx.daPagare, stack);
   const puntata = ctx.puntataVillain || ctx.daPagare;
   const r = ctx.daPagare / Math.max(pot, 1e-9);
-  const serve = daPagare / (pot + puntata + daPagare); // pot odds
+  const serve = daPagare / (pot + puntata + daPagare - ctx.heroBet); // pot odds
 
   // realizzazione dell'equity: le mani forti la realizzano tutta, quelle deboli (soprattutto
   // fuori posizione) molto meno; i progetti hanno implied odds
@@ -457,25 +530,37 @@ function politicaRisposta(h, ctx, azioni, eqVs) {
     R = (inPos ? 0.92 : 0.82) + 0.5 * (eqVs - 0.5);
     if (d >= 0.15) R += 0.08;
     R = lim(R, 0.6, 1.05);
+    // con poco stack dietro dopo il call (SPR basso, o all-in) non ci sono più puntate che possano
+    // far foldare l'eroe: l'equity si realizza quasi tutta (tutta, se il call è all-in)
+    const potDopo = pot + puntata + daPagare - ctx.heroBet;
+    const sprDopo = Math.max(0, stack - daPagare) / Math.max(1e-9, potDopo);
+    R = 1 - (1 - R) * lim(sprDopo / 1.5, 0, 1);
   }
   const margine = eqVs * R - serve;
   const pCont = sig(margine / 0.035);
 
-  const puoRilanciare = azioni.some(a => a.id === 'raise');
+  const puoRilanciare = azioni.some(a => a.id === 'raise' || a.id === 'allin');
   let pR = 0;
   if (puoRilanciare) {
-    const Tr = strada === 'flop' ? 0.84 : strada === 'turn' ? 0.87 : 0.9;
-    let pRv = sig((v - Tr) / 0.03) * (strada === 'flop' && tex.secco ? 0.6 : 0.85);
-    if (strada === 'river') pRv = sig((v - Tr) / 0.025) * 0.9;
-    let pRd = 0;
-    if (strada !== 'river') pRd = sig((d - 0.22) / 0.04) * (r <= 0.5 ? 0.28 : 0.12) * (strada === 'turn' ? 0.6 : 1);
-    if (strada === 'river' && h.blocker && v < 0.2 && r <= 0.5) pRd = 0.04;
+    let pRv, pRd = 0;
+    if (rilanci >= 1) {
+      // contro un rilancio si rilancia ancora (3bet postflop) quasi solo con le mani al top;
+      // qualche progetto molto forte al flop, mai bluff puri
+      const Tr = strada === 'flop' ? 0.92 : strada === 'turn' ? 0.94 : 0.96;
+      pRv = sig((v - Tr) / 0.025) * 0.8;
+      if (strada === 'flop') pRd = sig((d - 0.33) / 0.04) * 0.07;
+    } else {
+      const Tr = strada === 'flop' ? 0.84 : strada === 'turn' ? 0.87 : 0.9;
+      pRv = sig((v - Tr) / 0.03) * (strada === 'flop' && tex.secco ? 0.6 : 0.85);
+      if (strada === 'river') pRv = sig((v - Tr) / 0.025) * 0.9;
+      if (strada !== 'river') pRd = sig((d - 0.22) / 0.04) * (r <= 0.5 ? 0.28 : 0.12) * (strada === 'turn' ? 0.6 : 1);
+      if (strada === 'river' && h.blocker && v < 0.2 && r <= 0.5) pRd = 0.04;
+    }
     // con stack molto corto rispetto al piatto il rilancio è un all-in: solo valore e progetti forti
     if (stack <= pot * 0.8) pRd *= 0.5;
     pR = 1 - (1 - pRv) * (1 - pRd);
   }
-  const freq = { fold: (1 - pR) * (1 - pCont), call: (1 - pR) * pCont };
-  if (puoRilanciare) freq.raise = pR;
+  const freq = { fold: (1 - pR) * (1 - pCont), call: (1 - pR) * pCont, ...dividiRilancio(pR, ctx, azioni) };
   const tipo = pR > 0.35 ? (v >= 0.8 ? 'rilancioValore' : 'rilancioBluff') : pCont >= 0.5 ? 'call' : 'fold';
   return { freq, info: { serve, eqVs, r, tipo, pCont } };
 }
@@ -488,9 +573,9 @@ function pct(x) { return Math.round(x * 100) + '%'; }
 // La spiegazione nasce dalle frequenze FINALI: si racconta l'azione più frequente (e la sua
 // taglia), e se lo spot è misto lo si dice nominando la seconda azione.
 
-const NOME_AZIONE = {
-  check: 'il check', bet33: 'la puntata piccola', bet75: 'la puntata grande', allin: 'l\'all-in',
-  fold: 'il fold', call: 'il call', raise: 'il rilancio',
+export const NOME_AZIONE = {
+  check: 'il check', bet33: 'la puntata piccola', bet50: 'la puntata media', bet75: 'la puntata grande',
+  bet125: 'l\'overbet', allin: 'l\'all-in', fold: 'il fold', call: 'il call', raise: 'il rilancio',
 };
 
 /** Le azioni ordinate per frequenza (dalla più giocata). */
@@ -501,8 +586,18 @@ export function azioniOrdinate(freq) {
 function fraseMisto(freq) {
   const [primo, secondo] = azioniOrdinate(freq);
   if (!secondo || secondo[1] < 0.2) return '';
-  return ' È uno spot misto: ' + NOME_AZIONE[primo[0]] + ' ' + pct(primo[1]) + ', ma anche ' +
-    NOME_AZIONE[secondo[0]] + ' ' + pct(secondo[1]) + '.';
+  const nome = (id) => NOME_AZIONE[id] || (ePuntata(id) ? 'la puntata ' + Math.round(frazioneDi(id) * 100) + '%' : id);
+  return ' È uno spot misto: ' + nome(primo[0]) + ' ' + pct(primo[1]) + ', ma anche ' +
+    nome(secondo[0]) + ' ' + pct(secondo[1]) + '.';
+}
+
+// Che misura è l'azione più frequente: 'check', 'piccola' (33%), 'media' (50%), 'grande' (75%),
+// 'over' (overbet) o 'allin'.
+function classeMisura(id) {
+  if (id === 'check' || id === 'allin') return id;
+  const f = frazioneDi(id);
+  if (f === null) return id;
+  return f < 0.4 ? 'piccola' : f < 0.6 ? 'media' : f <= 1 ? 'grande' : 'over';
 }
 
 function spiegaPuntata(h, ctx, info, freq) {
@@ -519,13 +614,27 @@ function spiegaPuntata(h, ctx, info, freq) {
 
   let s2 = 'Con ' + nome + ' ';
   const tipo = info.tipo;
+  const classe = classeMisura(top);
   if (top === 'check') {
     if (tipo === 'valore' && h.v >= 0.84) s2 += 'sei forte, ma qui conviene spesso check per nascondere la forza (slowplay) e lasciar puntare l\'avversario.';
     else if (tipo === 'valore') s2 += 'hai una mano buona ma non abbastanza per puntare per valore: check, ti pagherebbero soprattutto mani migliori.';
     else if (tipo === 'progetto') s2 += 'puoi fare check e vedere la prossima carta gratis.';
     else if (tipo === 'media') s2 += 'hai valore da showdown: check per controllare il piatto, puntando ti pagherebbero solo mani migliori.';
     else s2 += strada === 'river' ? 'non vinci quasi mai allo showdown e non è un buon bluff: arrenditi con check.' : 'meglio check: bluffi solo ogni tanto.';
-  } else if (top === 'bet33') {
+  } else if (classe === 'media') {
+    if (tipo === 'valore') {
+      s2 += 'sei avanti: punta metà piatto per valore, ' +
+        (ctx.tipoPiatto === '3bet' ? 'col piatto già gonfio la misura media prepara l\'all-in sulla strada dopo.'
+          : 'su un board bagnato fa pagare i progetti senza far foldare le mani peggiori.');
+    } else if (tipo === 'progetto') s2 += 'punta metà piatto come semi-bluff: fai foldare mani con equity e se ti chiamano puoi ancora migliorare.';
+    else if (tipo === 'media') s2 += 'una puntata media (metà piatto) fa valore sottile e protegge la mano.';
+    else s2 += 'bluffa con metà piatto: basta che l\'avversario foldi un terzo delle volte' + (h.blocker ? ', e hai il blocker al colore.' : '.');
+  } else if (classe === 'over') {
+    if (tipo === 'valore') s2 += 'sei molto avanti: fai un overbet (più del piatto) per valore, il tuo range ha più mani nut di quello avversario e le sue mani buone non possono pagare comodo.';
+    else if (tipo === 'progetto') s2 += 'fai un overbet come semi-bluff: metti sotto pressione le mani medie dell\'avversario e se ti chiamano puoi ancora migliorare.';
+    else if (tipo === 'media') s2 += 'overbet: qui la mano va giocata in modo polarizzato.';
+    else s2 += 'overbet come bluff: puntando più del piatto fai foldare anche mani discrete' + (h.blocker ? ', e hai il blocker al colore.' : '.');
+  } else if (classe === 'piccola') {
     if (tipo === 'valore') {
       s2 += 'sei avanti: punta per valore, e piccolo perché ' +
         (tex.secco ? 'su un board secco le mani peggiori ti pagano solo una puntata piccola.'
@@ -549,13 +658,23 @@ function spiegaPuntata(h, ctx, info, freq) {
 
 function spiegaRisposta(h, ctx, info, precisa, freq) {
   const nome = nomeManoFatta(h);
-  const s1 = 'Ti puntano il ' + pct(info.r) + ' del piatto: per chiamare ti serve circa il ' + pct(info.serve) + ' di equity.';
+  const allinVillain = ctx.daPagare >= ctx.stack - 1e-9;
+  let s1;
+  if (ctx.rilanci >= 2) s1 = 'Ti hanno fatto 3bet (rilancio sul tuo rilancio) a ' + formattaBB(ctx.puntataVillain) + ', un range quasi solo di mani al top';
+  else if (ctx.rilanci === 1) s1 = 'Ti hanno rilanciato a ' + formattaBB(ctx.puntataVillain) + ': chi rilancia ha un range molto più forte di chi punta';
+  else if (allinVillain) s1 = 'Ti mettono all-in (' + pct(info.r) + ' del piatto)';
+  else s1 = 'Ti puntano il ' + pct(info.r) + ' del piatto';
+  s1 += '. Per chiamare ti serve circa il ' + pct(info.serve) + ' di equity.';
   const eqTxt = precisa ? ' (circa ' + pct(info.eqVs) + ')' : '';
   const top = azioniOrdinate(freq)[0][0];
   let s2 = 'Con ' + nome + ' ';
-  if (top === 'raise') {
-    s2 += h.v >= 0.8 ? 'sei molto avanti: rilancia per valore.'
-      : 'hai tanta equity' + eqTxt + ': rilancia come semi-bluff, puoi far foldare subito l\'avversario.';
+  if (top === 'raise' || top === 'allin') {
+    const azione = top === 'allin' ? 'vai all-in' : ctx.rilanci >= 1 ? 'rilancia ancora (3bet)' : 'rilancia';
+    if (h.v >= 0.8) {
+      s2 += ctx.rilanci >= 1 ? 'sei in cima al range: ' + azione + ' per valore, anche contro un range così forte sei quasi sempre avanti.'
+        : 'sei molto avanti: ' + azione + ' per valore.';
+    } else s2 += 'hai tanta equity' + eqTxt + ': ' + azione + ' come semi-bluff, puoi far foldare subito l\'avversario.';
+    if (top === 'allin' && ctx.stack <= 2 * (ctx.pot + ctx.daPagare)) s2 += ' Con lo stack corto rispetto al piatto il rilancio è già un all-in.';
   } else if (top === 'call') {
     s2 += h.v >= 0.84 ? 'sei molto forte: chiamare tiene dentro i bluff dell\'avversario.'
       : 'hai equity sufficiente' + eqTxt + ': chiama.';
@@ -580,27 +699,48 @@ function normalizza(freq) {
   return freq;
 }
 
-/** Stessa situazione vista dall'avversario (prima che puntasse). */
-function sitAvversario(sit) {
-  return {
+/**
+ * La situazione vista dall'avversario appena prima della sua ultima puntata o del suo ultimo
+ * rilancio, e l'id di quell'azione: { sit, id }. Serve a restringere il suo range.
+ *  - nessuna puntata dell'eroe sulla strada: l'avversario ha puntato in un piatto senza puntate;
+ *  - l'eroe aveva già messo heroBet: l'avversario ha rilanciato sopra heroBet (il suo totale di
+ *    prima si legge da sit.azioniStrada, altrimenti 0, o un terzo di heroBet dopo due rilanci).
+ */
+function sitAvversario(sit, ctx) {
+  const comune = {
     mie: null,
     board: sit.board,
     strada: sit.strada,
-    pot: sit.pot,
-    stack: sit.stack + (sit.puntataVillain || sit.daPagare || 0),
-    daPagare: 0,
-    puntataVillain: 0,
     ruolo: sit.ruolo === 'aggressore' ? 'difensore' : 'aggressore',
     inPosizione: !sit.inPosizione,
     rangeHero: sit.rangeVillain,
     rangeVillain: sit.rangeHero,
     tipoPiatto: sit.tipoPiatto,
   };
-}
-
-function idPuntata(puntata, pot, stack) {
-  if (puntata >= stack * 0.95 && stack <= pot * 1.1) return 'allin';
-  return puntata / pot < 0.5 ? 'bet33' : 'bet75';
+  const pv = ctx.puntataVillain;
+  let s;
+  if (!(ctx.heroBet > 0)) {
+    s = { ...comune, pot: sit.pot, stack: sit.stack + pv, daPagare: 0, puntataVillain: 0, rilanci: 0 };
+  } else {
+    let prima = 0;
+    const storia = Array.isArray(sit.azioniStrada) ? sit.azioniStrada : null;
+    if (storia && sit.heroPos) {
+      const sue = storia.filter((a) => (sit.villainPos ? a.pos === sit.villainPos : a.pos && a.pos !== sit.heroPos));
+      if (sue.length >= 2) prima = sue[sue.length - 2].importo || 0;
+    } else if (ctx.rilanci >= 2) prima = ctx.heroBet / 3;
+    const potInizio = sit.pot - 2 * ctx.heroBet;
+    s = {
+      ...comune,
+      pot: potInizio + 2 * prima,
+      stack: sit.stack + ctx.heroBet - prima,
+      daPagare: ctx.heroBet - prima,
+      puntataVillain: ctx.heroBet,
+      rilanci: Math.max(0, ctx.rilanci - 1),
+    };
+  }
+  const azioni = azioniPossibili({ ...s, tex: ctx.tex, strada: ctx.strada });
+  const id = aggressivaPiuVicina(azioni, pv) || (ctx.heroBet > 0 ? 'raise' : 'bet75');
+  return { sit: s, id };
 }
 
 /** Cuore della strategia: dato contesto e analisi della mano, le frequenze. */
@@ -623,8 +763,7 @@ export function strategiaPostflop(sit, opzioni = { veloce: false, rng: undefined
     const morte = sit.mie.concat(sit.board);
     if (ctx.daPagare > 0) {
       // equity contro il range che punta così
-      const sv = sitAvversario(sit);
-      const id = idPuntata(ctx.puntataVillain, sit.pot, sv.stack);
+      const { sit: sv, id } = sitAvversario(sit, ctx);
       let ristretto = restringiRange(sit.rangeVillain, sit.board, sv, id);
       if (!haCombo(ristretto, morte)) ristretto = sit.rangeVillain;
       const eqMC = equity(sit.mie, ristretto, sit.board, 1500, rng);
@@ -668,12 +807,8 @@ export function restringiRange(range, board, sitDiChiAgisce, idAzione) {
   if (!sit.strada) sit.strada = board.length === 3 ? 'flop' : board.length === 4 ? 'turn' : 'river';
   const ctx = contesto(sit);
   const azioni = azioniDisponibili(ctx);
-  // l'id può non esistere con questo stack (es. bet75 diventato all-in): prendi il più vicino
-  let id = idAzione;
-  if (!azioni.some(a => a.id === id)) {
-    const alternative = { bet75: ['allin', 'bet33'], bet33: ['bet75', 'allin'], allin: ['bet75', 'bet33', 'raise', 'call'], raise: ['call'] };
-    id = (alternative[id] || []).find(x => azioni.some(a => a.id === x)) || id;
-  }
+  // l'id può non esistere con questo stack (es. bet125 diventato all-in): prendi il più simile
+  const id = idEquivalente(idAzione, azioni);
   const out = {};
   for (const mano in range) {
     const w = range[mano];

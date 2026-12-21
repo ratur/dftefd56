@@ -3,6 +3,25 @@
 // Dato uno spot (sit, come lo usa strategiaPostflop), risolve l'equilibrio con i range dei due
 // giocatori e restituisce la strategia per la mano di hero. Se qualcosa non torna, restituisce null e
 // l'app resta sulla strategia approssimata.
+//
+// Le taglie sono quelle di src/postflop/misure.js, così i bottoni dell'app coincidono con le azioni
+// del solver nel nodo dell'eroe:
+//  - river: le misure del river (33/75/125, o 50/75/125 nei piatti 3bet e sui board bagnati),
+//    rilancio 3x, fino a 2 rilanci; l'all-in c'è se c'è nel nodo dell'eroe (SPR basso). Misurato:
+//    ~0.1 s in media (3 misure e 2 rilanci), al massimo ~0.25 s su spot reali.
+//  - turn: al turn le misure del turn e rilancio 3x (i bottoni); il turn resta più semplice del
+//    river: un solo rilancio al turn (due solo se l'eroe ha già di fronte un rilancio, per avere
+//    il nodo della 3bet) e il river DENTRO l'albero del turn solo 75% senza rilanci. Misurato in
+//    Node con tempoMax 4 s su spot reali: sfruttabilità ~1-1.5% del piatto (con 2 rilanci al turn
+//    e il river con rilanci si restava al 2-5%). Limite: quando l'eroe rilancia al turn, nel
+//    solver l'avversario può solo foldare o chiamare (niente 3bet).
+//
+// Il percorso nell'albero si legge da sit.azioniStrada (le azioni della strada, come le scrivono
+// generatori e simulazione) e il piatto e lo stack da sit.potInizio e sit.stackInizio. Senza quei
+// campi vale il vecchio caso semplice (nessuna puntata dell'eroe sulla strada).
+
+import { misurePuntata, RILANCIO, MAX_RILANCI, SPR_ALLIN, idMisura } from '../postflop/misure.js';
+import { texture } from '../postflop/texture.js';
 
 let worker = null;
 let prossimoId = 1;
@@ -28,49 +47,83 @@ function prendiWorker() {
   return worker;
 }
 
-// id della puntata dell'avversario come la chiama il solver
+const conStoria = (sit) => Array.isArray(sit.azioniStrada) && sit.potInizio > 0 && sit.stackInizio > 0;
+
+// le misure di puntata della strada dell'eroe (come i bottoni dell'app)
+function misureDi(sit, strada = sit.strada) {
+  return misurePuntata(strada, texture(sit.board), sit.tipoPiatto || 'singolo');
+}
+
+// id della puntata dell'avversario come la chiama il solver (caso semplice senza storia)
 function idPuntata(sit) {
   if (sit.puntataVillain >= sit.stack - 0.05) return 'allin';
   const perc = sit.puntataVillain / sit.pot;
-  return Math.abs(perc - 0.33) <= Math.abs(perc - 0.75) ? 'bet33' : 'bet75';
+  let migliore = null, dMin = Infinity;
+  for (const f of misureDi(sit)) {
+    const d = Math.abs(Math.log(perc / f));
+    if (d < dMin) { dMin = d; migliore = idMisura(f); }
+  }
+  return migliore;
 }
 
-// Dove si trova hero nell'albero del river. Al river OOP parla per primo.
+/**
+ * Dove si trova hero nell'albero della strada (OOP parla per primo): gli id di sit.azioniStrada,
+ * che sono gli stessi del solver. null se la strada non si può rappresentare testa a testa
+ * (azioni di un terzo giocatore, un fold) o se non tocca all'eroe.
+ */
 export function percorsoDa(sit) {
+  if (Array.isArray(sit.azioniStrada)) {
+    const azioni = sit.azioniStrada;
+    if (sit.heroPos && sit.villainPos && azioni.some((a) => a.pos && a.pos !== sit.heroPos && a.pos !== sit.villainPos)) return null;
+    if (azioni.some((a) => a.id === 'fold')) return null;
+    if (azioni.length % 2 !== (sit.inPosizione ? 1 : 0)) return null;
+    return azioni.map((a) => a.id);
+  }
   if (!sit.daPagare) return sit.inPosizione ? ['check'] : [];
   return sit.inPosizione ? [idPuntata(sit)] : ['check', idPuntata(sit)];
 }
 
-function parametri(sit) {
+// all-in nel nodo dell'eroe con le regole di misure.js (al river il flag vale per tutto l'albero)
+function allinNelNodo(sit) {
+  const heroBet = sit.daPagare > 0 ? Math.max(0, sit.puntataVillain - sit.daPagare) : 0;
+  if (!(sit.daPagare > 0)) return sit.stack <= SPR_ALLIN * sit.pot + 1e-9;
+  return sit.stack + heroBet <= SPR_ALLIN * (sit.pot + sit.daPagare) + 1e-9 || sit.puntataVillain >= sit.stack + heroBet - 0.05;
+}
+
+export function parametri(sit) {
   const mie = [sit.mie[0], sit.mie[1]];
-  const allin = sit.stack <= 2 * sit.pot || (sit.daPagare && sit.puntataVillain >= sit.stack - 0.05);
-  if (sit.strada === 'turn') {
-    return {
-      board: sit.board,
-      rangeOOP: sit.inPosizione ? sit.rangeVillain : sit.rangeHero,
-      rangeIP: sit.inPosizione ? sit.rangeHero : sit.rangeVillain,
-      pot: sit.pot,
-      stack: sit.stack,
-      taglie: { turn: { bet: [0.33, 0.75], raise: [3] }, river: { bet: [0.75], raise: [3] }, allin },
-      maxRilanci: 1,
-      iterazioni: 300,
-      tempoMax: 4000,
-      obiettivo: 1,
-      assicura: sit.inPosizione ? { ip: [mie] } : { oop: [mie] },
-    };
-  }
-  return {
+  const storia = conStoria(sit);
+  const pot = storia ? sit.potInizio : sit.pot;
+  const stack = storia ? sit.stackInizio : sit.stack;
+  const comuni = {
     board: sit.board,
     rangeOOP: sit.inPosizione ? sit.rangeVillain : sit.rangeHero,
     rangeIP: sit.inPosizione ? sit.rangeHero : sit.rangeVillain,
-    pot: sit.pot,
-    stack: sit.stack,
-    taglie: { bet: [0.33, 0.75], raise: [3], allin: sit.stack <= 2 * sit.pot || (sit.daPagare && sit.puntataVillain >= sit.stack - 0.05) },
-    maxRilanci: 1,
+    pot,
+    stack,
+    assicura: sit.inPosizione ? { ip: [mie] } : { oop: [mie] },
+  };
+  if (sit.strada === 'turn') {
+    return {
+      ...comuni,
+      // all-in: lo decide strade.js nodo per nodo con le stesse regole di misure.js
+      taglie: {
+        turn: { bet: misureDi(sit, 'turn'), raise: [RILANCIO], allin: true },
+        river: { bet: [0.75], raise: [RILANCIO], allin: true },
+      },
+      maxRilanci: { turn: (sit.rilanci || 0) >= 1 && sit.daPagare > 0 ? MAX_RILANCI : 1, river: 0 },
+      iterazioni: 300,
+      tempoMax: 4000,
+      obiettivo: 1,
+    };
+  }
+  return {
+    ...comuni,
+    taglie: { bet: misureDi(sit, 'river'), raise: [RILANCIO], allin: allinNelNodo(sit) },
+    maxRilanci: MAX_RILANCI,
     iterazioni: 600,
     tempoMax: 2500,
     obiettivo: 0.3,
-    assicura: sit.inPosizione ? { ip: [mie] } : { oop: [mie] },
   };
 }
 
@@ -79,8 +132,9 @@ export function risolviPerHero(sit, { idAmmessi = null, tempoLimite = 9000 } = {
   const w = prendiWorker();
   const ok = (sit.strada === 'river' && sit.board?.length === 5) || (sit.strada === 'turn' && sit.board?.length === 4);
   if (!w || !ok || (sit.avversari && sit.avversari.filter((a) => a.inGioco !== false).length > 1)) return Promise.resolve(null);
-  const id = prossimoId++;
   const percorso = percorsoDa(sit);
+  if (!percorso) return Promise.resolve(null);
+  const id = prossimoId++;
   return new Promise((risolvi) => {
     const timer = setTimeout(() => { attese.delete(id); risolvi(null); }, tempoLimite);
     attese.set(id, (r) => {

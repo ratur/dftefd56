@@ -70,7 +70,8 @@ function coerenzaSpiegazione(st) {
   const i = mano.indexOf('Con ');
   if (i < 0) return 'manca la parte sulla mano';
   const parte = mano.slice(i);
-  const vuole = { check: /check/, bet33: /piccol/, bet75: /grande/, allin: /all-in/, fold: /lascia/, call: /chiam/, raise: /rilanci/ }[top];
+  const vuole = { check: /check/, bet33: /piccol/, bet50: /metà piatto|media/, bet75: /grande/, allin: /all-in/, fold: /lascia/, call: /chiam/, raise: /rilanci/ }[top];
+  if (!vuole) return 'azione sconosciuta ' + top;
   if (!vuole.test(parte)) return 'manca ' + top;
   if (top === 'bet33' && /grande/.test(parte)) return 'piccola ma dice grande';
   if ((top === 'bet75' || top === 'allin') && /piccol/.test(parte)) return 'grande ma dice piccola';
@@ -221,9 +222,9 @@ console.log('6) generaSpotMultiway: 200 spot');
     const st = strategiaMultiway(s, { veloce: true, rng: r });
     const ids = st.azioni.map((a) => a.id);
     if (Math.abs(somma(st.freq) - 1) > 1e-6 || Object.values(st.freq).some((x) => x < 0)) errs.push('freq');
-    if (s.daPagare === 0 && (!ids.includes('check') || ids.some((x) => !['check', 'bet33', 'bet75', 'allin'].includes(x)))) errs.push('azioni senza puntata');
-    if (s.daPagare > 0 && (!ids.includes('fold') || !ids.includes('call') || ids.some((x) => !['fold', 'call', 'raise'].includes(x)))) errs.push('azioni con puntata');
-    if (st.azioni.some((a) => !(a.importo >= 0) || a.importo > s.stack + 1e-9)) errs.push('importi');
+    if (s.daPagare === 0 && (!ids.includes('check') || ids.some((x) => !['check', 'bet33', 'bet50', 'bet75', 'bet125', 'allin'].includes(x)))) errs.push('azioni senza puntata');
+    if (s.daPagare > 0 && (!ids.includes('fold') || !ids.includes('call') || ids.some((x) => !['fold', 'call', 'raise', 'allin'].includes(x)))) errs.push('azioni con puntata');
+    if (st.azioni.some((a) => !(a.importo >= 0) || a.importo > s.stack + Math.max(0, s.puntataVillain - s.daPagare) + 1e-9)) errs.push('importi');
     if (errs.length) { errori++; if (errori <= 5) console.log('   spot non valido:', errs.join(', '), sp.descrizione); }
     conteggi[sp.strada]++; conteggi[s.ruolo]++;
     if (s.daPagare > 0) {
@@ -275,6 +276,56 @@ console.log('6) generaSpotMultiway: 200 spot');
   const veloce = (performance.now() - t1) / N;
   console.log('   veloce: ' + veloce.toFixed(3) + ' ms');
   controlla(veloce < 0.3, 'veloce < 0.3 ms');
+}
+
+// ---------------------------------------------------------------------------
+console.log('8) Piatti a tre nuovi: river, 3bet (squeeze chiamato), stack, rilanci');
+{
+  const r = rngSeme(4242);
+  const conta = { river: 0, '3bet': 0, rilancio: 0, allinRilancio: 0 };
+  let errori = 0;
+  for (let i = 0; i < 300; i++) {
+    const sp = generaSpotMultiway(r);
+    const s = sp.sit;
+    if (sp.strada === 'river') conta.river++;
+    if (sp.tipoPiatto === '3bet') conta['3bet']++;
+    if (s.daPagare > 0 && s.rilanci >= 1) conta.rilancio++;
+    const st = strategiaMultiway(s, { veloce: true, rng: r });
+    if (st.azioni.some((a) => a.id === 'allin') && s.daPagare > 0) conta.allinRilancio++;
+    if (!(s.potInizio > 0) || !(s.stackInizio > 0) || !Array.isArray(s.azioniStrada)) errori++;
+  }
+  console.log('   ' + JSON.stringify(conta));
+  controlla(errori === 0, 'potInizio, stackInizio e azioniStrada nella sit (' + errori + ' senza)');
+  controlla(conta.river > 0, 'a volte si arriva al river a tre');
+  controlla(conta['3bet'] > 0, 'a volte il piatto a tre è 3bet (squeeze chiamato)');
+
+  const tre = generaSpotMultiway(r, { tipoPiatto: '3bet' });
+  controlla(tre.tipoPiatto === '3bet' && tre.sit.tipoPiatto === '3bet' && /squeeze|3bet/i.test(tre.descrizione), 'il filtro tipoPiatto 3bet funziona: ' + tre.descrizione);
+  const fiv = generaSpotMultiway(r, { strada: 'river' });
+  controlla(fiv.strada === 'river' && fiv.sit.board.length === 5, 'il filtro strada river funziona');
+  // nei 3bet a tre la puntata media al posto della piccola
+  let medie = 0, piccole = 0;
+  for (let i = 0; i < 40; i++) {
+    const sp = generaSpotMultiway(r, { tipoPiatto: '3bet', strada: 'turn' });
+    if (sp.sit.daPagare > 0) continue;
+    const ids = strategiaMultiway(sp.sit, { veloce: true }).azioni.map((a) => a.id);
+    if (ids.includes('bet50')) medie++;
+    if (ids.includes('bet33')) piccole++;
+  }
+  controlla(medie > 0 && piccole === 0, '3bet a tre al turn: 50% e non 33% (' + medie + '/' + piccole + ')');
+
+  for (const S of [40, 150]) {
+    const sp = generaSpotMultiway(r, { stack: S });
+    const tot = sp.sit.stackInizio + (sp.sit.potInizio - 0) / 3;
+    controlla(sp.stackIniziale === S && sp.sit.stackInizio < S && sp.sit.stackInizio > S - 30, 'stack ' + S + ': stack effettivo coerente (' + sp.sit.stackInizio + ', ' + tot.toFixed(1) + ')');
+  }
+  // con 40bb in un 3bet a tre lo SPR è basso: l'all-in compare
+  let allin = 0;
+  for (let i = 0; i < 20; i++) {
+    const sp = generaSpotMultiway(r, { stack: 40, tipoPiatto: '3bet' });
+    if (strategiaMultiway(sp.sit, { veloce: true }).azioni.some((a) => a.id === 'allin')) allin++;
+  }
+  controlla(allin > 0, 'con 40bb in un 3bet a tre si vede l\'all-in (' + allin + '/20)');
 }
 
 console.log('\n' + passati + ' controlli passati, ' + falliti + ' falliti');

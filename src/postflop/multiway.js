@@ -34,8 +34,9 @@ import { comboDi, numeroCombo } from '../motore/carte.js';
 import { codice, valutaCodici } from '../motore/valuta.js';
 import { texture } from './texture.js';
 import {
-  analizzaMano, nomeManoFatta, statisticheRange, azioniOrdinate, azioniDisponibili, equityStimata,
+  analizzaMano, nomeManoFatta, statisticheRange, azioniOrdinate, equityStimata, dividiRilancio, NOME_AZIONE,
 } from './strategia.js';
+import { azioniPossibili, frazioneDi, ePuntata, idEquivalente, aggressivaPiuVicina } from './misure.js';
 
 const ORDINE_POST = { SB: 0, BB: 1, UTG: 2, HJ: 3, CO: 4, BTN: 5 };
 
@@ -52,7 +53,7 @@ const r2 = (x) => Math.round(x * 100) / 100;
  *            (tutti quelli che hanno visto il flop, eroe compreso)
  * piatto: tutti i soldi nel mezzo (puntate della strada comprese).
  */
-export function sitMultiway({ heroPos, board, strada, giocatori, piatto, aggressore = null, tipoPiatto = 'singolo', chiPunta = null }) {
+export function sitMultiway({ heroPos, board, strada, giocatori, piatto, aggressore = null, tipoPiatto = 'singolo', chiPunta = null, rilanci = null }) {
   const hero = giocatori.find((g) => g.pos === heroPos);
   if (!hero) throw new Error('sitMultiway: eroe non trovato fra i giocatori');
   const altri = giocatori.filter((g) => g.pos !== heroPos);
@@ -81,6 +82,8 @@ export function sitMultiway({ heroPos, board, strada, giocatori, piatto, aggress
     numeroGiocatori: attivi.length + 1,
     chiPunta: daPagare > 0 ? (chiPunta || villain?.pos || null) : null,
     aggressorePos: aggressore,
+    rilanci: Number.isFinite(rilanci) ? rilanci : (daPagare > 0 && hp > 0 ? 1 : 0),
+    villainPos: villain ? villain.pos : null,
     avversari: altri.map((g) => ({
       pos: g.pos,
       range: g.range,
@@ -210,7 +213,7 @@ function combina(eq, d, k) {
 
 function eqVsVeloce(h, c) {
   // chi punta in multiway ha un range più forte che testa a testa: un po' di spinta in più
-  const eqUno = Math.max(0.01, equityStimata(h, { daPagare: c.daPagare, pot: c.potRif, strada: c.strada }) - 0.03);
+  const eqUno = Math.max(0.01, equityStimata(h, { daPagare: c.daPagare, pot: c.potRif, strada: c.strada, rilanci: c.rilanci }) - 0.03);
   return combina(eqUno, h.d, 1 + 0.85 * c.nPagato + 0.45 * c.nDietro);
 }
 
@@ -269,6 +272,8 @@ function contestoMW(sit) {
   return {
     tex, strada, adv, nutAdv, sH, avv, nOpp, heroPos,
     pot: sit.pot, stack: sit.stack, daPagare, puntataVillain, heroBet,
+    rilanci: Number.isFinite(sit.rilanci) ? sit.rilanci : heroBet > 0 ? 1 : 0,
+    multi: true,
     potRif: Math.max(1, sit.pot - nPagato * puntataVillain),
     inPos, ruolo: sit.ruolo, tipoPiatto: sit.tipoPiatto || 'singolo',
     chiPunta, nPagato, nDietro, aggrPos,
@@ -333,18 +338,26 @@ function politicaPuntata(h, c, azioni) {
   let grande = mV * gV + mB * gB + mM * gM;
   let piccola = pBet - grande;
 
-  const ha = (id) => azioni.some((a) => a.id === id);
+  // misure del nodo (in multiway niente overbet: 33/75, 50/75 nei piatti 3bet, + all-in con SPR basso)
+  const ids = azioni.map((a) => a.id);
+  const puntate = ids.filter(ePuntata).sort((a, b) => frazioneDi(a) - frazioneDi(b));
+  const idPiccola = puntate.length >= 2 ? puntate[0] : puntate.find((x) => frazioneDi(x) < 0.6) || null;
+  const idGrande = puntate.length >= 2 ? puntate[puntate.length - 1] : puntate.find((x) => frazioneDi(x) >= 0.6) || null;
+  const haAllin = ids.includes('allin');
   let allin = 0;
-  if (ha('allin')) {
-    const quota = (mV * sig((v - 0.8) / 0.04) * 0.7 + mB * 0.4) / Math.max(1e-9, mV + mB + mM);
-    allin = grande * lim(quota, 0, 1);
+  if (haAllin) {
+    const spr = c.stack / Math.max(c.pot, 1e-9);
+    const quota = lim((mV * sig((v - 0.8) / 0.04) * 0.7 + mB * 0.4) / Math.max(1e-9, mV + mB + mM), 0, 1) * lim(1.6 - 0.5 * spr, 0.5, 1);
+    allin = grande * quota;
     grande -= allin;
   }
-  if (!ha('bet75')) { allin += grande; grande = 0; }
-  if (!ha('bet33')) { if (ha('bet75')) grande += piccola; else allin += piccola; piccola = 0; }
+  if (!idGrande) { if (haAllin) allin += grande; else piccola += grande; grande = 0; }
+  if (!idPiccola) { if (idGrande) grande += piccola; else allin += piccola; piccola = 0; }
 
-  const freq = { check: 1 - pBet, bet33: piccola, bet75: grande };
-  if (ha('allin')) freq.allin = allin;
+  const freq = { check: 1 - pBet };
+  if (idPiccola) freq[idPiccola] = piccola;
+  if (idGrande) freq[idGrande] = grande;
+  if (haAllin) freq.allin = allin;
 
   const tipo = mV >= Math.max(mB, mM) && v >= Tv - 0.1 ? 'valore'
     : (pd > 0.2 && d >= 0.12) ? 'progetto'
@@ -368,26 +381,30 @@ function politicaRisposta(h, c, azioni, eqVs) {
     R = (nDietro === 0 && c.inPos ? 0.9 : 0.8) + 0.5 * (eqVs - 0.5);
     if (d >= 0.15) R += 0.1;
     R = lim(R, 0.6, 1.05);
+    // SPR basso dopo il call (o call all-in): l'equity si realizza quasi tutta, come testa a testa
+    const sprDopo = Math.max(0, stack - daPagare) / Math.max(1e-9, pot + 2 * daPagare);
+    R = 1 - (1 - R) * lim(sprDopo / 1.5, 0, 1);
   }
   // chi è in mezzo rischia il rilancio di chi parla dopo: chiama più stretto
   const margine = eqVs * R - serve - 0.025 * nDietro;
   const pCont = sig(margine / 0.035);
 
-  const puoRilanciare = azioni.some((a) => a.id === 'raise');
+  const puoRilanciare = azioni.some((a) => a.id === 'raise' || a.id === 'allin');
   let pR = 0;
   if (puoRilanciare) {
-    const Tr = (strada === 'flop' ? 0.82 : strada === 'turn' ? 0.86 : 0.9) + 0.02 * Math.max(0, nOpp - 2);
+    // contro un rilancio (3bet postflop) solo le mani al top, niente semi-bluff
+    const sopra = c.rilanci >= 1 ? 0.1 : 0;
+    const Tr = Math.min(0.98, (strada === 'flop' ? 0.82 : strada === 'turn' ? 0.86 : 0.9) + 0.02 * Math.max(0, nOpp - 2) + sopra);
     const pRv = sig((v - Tr) / 0.03) * (strada === 'river' ? 0.85 : 0.8);
     let pRd = 0;
-    if (strada !== 'river') {
+    if (strada !== 'river' && c.rilanci < 1) {
       pRd = sig((d - 0.3) / 0.04) * (r <= 0.5 ? 0.1 : 0.05) * (nDietro ? 0.5 : 1) * (strada === 'turn' ? 0.6 : 1);
       if (tex.accoppiato) pRd *= 0.7;
     }
     if (stack <= pot * 0.8) pRd *= 0.5;
     pR = 1 - (1 - pRv) * (1 - pRd);
   }
-  const freq = { fold: (1 - pR) * (1 - pCont), call: (1 - pR) * pCont };
-  if (puoRilanciare) freq.raise = pR;
+  const freq = { fold: (1 - pR) * (1 - pCont), call: (1 - pR) * pCont, ...dividiRilancio(pR, c, azioni) };
   return { freq, info: { serve, eqVs, r, pCont } };
 }
 
@@ -401,16 +418,12 @@ function decidi(h, c, azioni, eqVs) {
 
 function pct(x) { return Math.round(x * 100) + '%'; }
 
-const NOME_AZIONE = {
-  check: 'il check', bet33: 'la puntata piccola', bet75: 'la puntata grande', allin: "l'all-in",
-  fold: 'il fold', call: 'il call', raise: 'il rilancio',
-};
-
 function fraseMisto(freq) {
   const [primo, secondo] = azioniOrdinate(freq);
   if (!secondo || secondo[1] < 0.2) return '';
-  return ' È uno spot misto: ' + NOME_AZIONE[primo[0]] + ' ' + pct(primo[1]) + ', ma anche ' +
-    NOME_AZIONE[secondo[0]] + ' ' + pct(secondo[1]) + '.';
+  const nome = (id) => NOME_AZIONE[id] || id;
+  return ' È uno spot misto: ' + nome(primo[0]) + ' ' + pct(primo[1]) + ', ma anche ' +
+    nome(secondo[0]) + ' ' + pct(secondo[1]) + '.';
 }
 
 function spiegaPuntata(h, c, info, freq) {
@@ -432,6 +445,11 @@ function spiegaPuntata(h, c, info, freq) {
     else if (tipo === 'progetto') s2 += 'il progetto non basta per un semi-bluff contro più giocatori: check e vedi la prossima carta.';
     else if (tipo === 'media') s2 += "hai un po' di valore da showdown: check, contro più avversari una mano media non regge una puntata.";
     else s2 += 'niente bluff contro più avversari, qualcuno ha quasi sempre qualcosa: fai check.';
+  } else if (top === 'bet50') {
+    if (tipo === 'valore') s2 += 'sei avanti: punta metà piatto per valore, col piatto già gonfio la misura media fa pagare più avversari e prepara l\'all-in.';
+    else if (tipo === 'progetto') s2 += 'punta metà piatto come semi-bluff: il progetto è forte e puoi vincere subito o migliorare.';
+    else if (tipo === 'media') s2 += 'una puntata media (metà piatto) protegge la mano.';
+    else s2 += 'un bluff con metà piatto, raro in multiway' + (h.blocker ? ': almeno hai il blocker al colore.' : '.');
   } else if (top === 'bet33') {
     if (tipo === 'valore') s2 += 'sei avanti: punta per valore, piccolo per farti pagare da più mani peggiori.';
     else if (tipo === 'progetto') s2 += 'punta piccolo come semi-bluff: il progetto è forte e costa poco.';
@@ -450,16 +468,19 @@ function spiegaPuntata(h, c, info, freq) {
 function spiegaRisposta(h, c, info, precisa, freq) {
   const n = c.nOpp + 1;
   const nome = nomeManoFatta(h);
-  let s1 = 'Piatto a ' + n + ' giocatori: ti puntano il ' + pct(info.r) + ' del piatto';
+  // "ti hanno rilanciato" solo se l'eroe aveva puntato; altrimenti il rilancio è sulla puntata di un altro
+  const rilancio = c.heroBet > 0 ? 'ti hanno rilanciato' : "c'è già un rilancio";
+  let s1 = 'Piatto a ' + n + ' giocatori: ' + (c.rilanci >= 1 ? rilancio + ' (' + pct(info.r) + ' del piatto), e chi rilancia in multiway ha quasi sempre una mano molto forte' : 'ti puntano il ' + pct(info.r) + ' del piatto');
   if (c.nPagato > 0) s1 += ', ' + (c.nPagato === 1 ? 'uno ha già pagato' : c.nPagato + ' hanno già pagato');
   if (c.nDietro > 0) s1 += (c.nPagato > 0 ? ' e ' : ', e ') + "c'è ancora chi parla dopo di te";
   s1 += '. Per chiamare ti serve circa il ' + pct(info.serve) + ' di equity, e contro più avversari è più difficile averla.';
   const eqTxt = precisa ? ' (circa ' + pct(info.eqVs) + ' contro tutti)' : '';
   const top = azioniOrdinate(freq)[0][0];
   let s2 = 'Con ' + nome + ' ';
-  if (top === 'raise') {
-    s2 += h.v >= 0.8 ? 'sei molto avanti: rilancia per valore e per protezione, con tanti giocatori nel piatto i progetti devono pagare.'
-      : 'hai tanta equity' + eqTxt + ': rilancia come semi-bluff (in multiway succede di rado).';
+  if (top === 'raise' || top === 'allin') {
+    const azione = top === 'allin' ? 'vai all-in' : 'rilancia';
+    s2 += h.v >= 0.8 ? 'sei molto avanti: ' + azione + ' per valore e per protezione, con tanti giocatori nel piatto i progetti devono pagare.'
+      : 'hai tanta equity' + eqTxt + ': ' + azione + ' come semi-bluff (in multiway succede di rado).';
   } else if (top === 'call') {
     s2 += h.v >= 0.84 ? 'sei molto forte: qui chiamare tiene dentro anche gli altri giocatori.'
       : 'hai equity sufficiente' + eqTxt + ': chiama.';
@@ -483,10 +504,6 @@ function normalizza(freq) {
   return freq;
 }
 
-function idPuntata(puntata, pot, stack) {
-  if (puntata >= stack * 0.95 && stack <= pot * 1.1) return 'allin';
-  return puntata / Math.max(pot, 1e-9) < 0.5 ? 'bet33' : 'bet75';
-}
 
 /**
  * La situazione come la vedeva chi ha puntato, appena prima di puntare (approssimata: chi
@@ -514,7 +531,6 @@ function sitDelPuntatore(sit, c) {
   }
   // stack uguali a inizio strada: prima di puntare aveva quello che ha l'eroe più la sua puntata
   const stack = sit.stack + c.heroBet;
-  if (!id) id = idPuntata(c.puntataVillain, pot, stack);
   const s = {
     mie: null,
     board: sit.board,
@@ -528,6 +544,7 @@ function sitDelPuntatore(sit, c) {
     rangeHero: b.range,
     rangeVillain: sit.rangeHero,
     tipoPiatto: sit.tipoPiatto,
+    rilanci: c.heroBet > 0 ? Math.max(0, c.rilanci - 1) : 0,
     heroPos: b.pos,
     numeroGiocatori: altri.length + 1,
     chiPunta: c.heroBet > 0 ? sit.heroPos : null,
@@ -542,6 +559,8 @@ function sitDelPuntatore(sit, c) {
       puntata: c.heroBet > 0 && a.pos === sit.heroPos ? c.heroBet : 0,
     })),
   };
+  const azioniB = azioniPossibili({ ...s, tex: c.tex, strada: c.strada, multi: true });
+  id = aggressivaPiuVicina(azioniB, c.puntataVillain) || id || 'bet75';
   return { sit: s, id };
 }
 
@@ -578,7 +597,7 @@ export function strategiaMultiway(sit, opzioni = { veloce: false, rng: undefined
   const veloce = !!(opzioni && opzioni.veloce);
   const rng = (opzioni && opzioni.rng) || Math.random;
   const c = contestoMW(sit);
-  const azioni = azioniDisponibili(c);
+  const azioni = azioniPossibili(c);
   let h = analizzaMano(sit.mie, sit.board, c.tex);
   let eqVs = null;
   let precisa = false;
@@ -635,12 +654,8 @@ export function restringiRangeMultiway(range, board, sitDiChiAgisce, idAzione) {
   const sit = { ...sitDiChiAgisce, board, rangeHero: range };
   if (!sit.strada) sit.strada = board.length === 3 ? 'flop' : board.length === 4 ? 'turn' : 'river';
   const c = contestoMW(sit);
-  const azioni = azioniDisponibili(c);
-  let id = idAzione;
-  if (!azioni.some((a) => a.id === id)) {
-    const alternative = { bet75: ['allin', 'bet33'], bet33: ['bet75', 'allin'], allin: ['bet75', 'bet33', 'raise', 'call'], raise: ['call'] };
-    id = (alternative[id] || []).find((x) => azioni.some((a) => a.id === x)) || id;
-  }
+  const azioni = azioniPossibili(c);
+  const id = idEquivalente(idAzione, azioni);
   const out = {};
   for (const mano in range) {
     const w = range[mano];

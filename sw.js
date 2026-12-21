@@ -4,7 +4,7 @@
 //
 // Quando aggiungi o togli file all'app, aggiorna FILE e alza VERSIONE.
 
-const VERSIONE = 'gto-v5';
+const VERSIONE = 'gto-v7';
 
 const FILE = [
   './',
@@ -24,9 +24,18 @@ const FILE = [
   './src/motore/carte.js',
   './src/motore/valuta.js',
   './src/motore/range.js',
+  './src/motore/range-manuali.js',
+  './src/motore/taglie.js',
+  './src/motore/range-40.js',
+  './src/motore/range-60.js',
+  './src/motore/range-100.js',
+  './src/motore/range-150.js',
   './src/postflop/strategia.js',
   './src/postflop/texture.js',
   './src/postflop/spot.js',
+  './dati/flop/indice.json',
+  './src/solver/libreria.js',
+  './src/postflop/misure.js',
   './src/postflop/multiway.js',
   './src/mano/simula.js',
   './src/allenamento/preflop.js',

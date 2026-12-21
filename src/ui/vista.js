@@ -1,6 +1,44 @@
 // Pezzi di interfaccia: carte, tavolo, griglia dei range, barre delle frequenze.
+import * as Range from '../motore/range.js';
 import { POSIZIONI } from '../motore/range.js';
 import { GRIGLIA } from '../motore/carte.js';
+
+// Taglie preflop a 100bb, se il motore dei range non sa dare quelle dello stack.
+const TAGLIE_100 = {
+  open: 2.5, openSB: 3, treBetIP: 7.5, treBetOOP: 10, treBetBBvsSB: 9,
+  quattroBetIP: 22, quattroBetOOP: 24, allIn: 100,
+  squeezeIP: 11, squeezeSB: 13, squeezeBB: 12,
+};
+
+function stackDi(spot) {
+  const n = Number(spot && spot.stack);
+  return Number.isFinite(n) && n > 0 ? n : 100;
+}
+
+// taglie della profondità dello spot (in bb, totali) e lo stack di partenza
+function taglieDi(spot) {
+  const S = stackDi(spot);
+  let T = null;
+  try { if (typeof Range.taglie === 'function') T = Range.taglie(S); } catch (e) { T = null; }
+  if (!T && S === 100) T = Range.TAGLIE || TAGLIE_100;
+  if (!T) return { T: TAGLIE_100, S: 100 };
+  return { T: { ...TAGLIE_100, ...T }, S };
+}
+
+// le azioni della strategia dello spot (a 40bb contro una 4bet all-in non c'è il rilancio)
+function azioniDi(spot) {
+  try { return Range.strategia(spot).azioni; } catch (e) { /* stack non supportato */ }
+  return spot.tipo === 'rfi' ? ['fold', 'raise'] : ['fold', 'call', 'raise'];
+}
+
+// il rilancio dell'eroe nello spot è all-in?
+function rilancioAllIn(spot) {
+  if (spot.tipo === 'vs4bet') return true;
+  try {
+    const { T } = taglieDi(spot);
+    return Range.tagliaRilancio(spot) >= T.allIn;
+  } catch (e) { return false; }
+}
 
 const SIMBOLI = { s: '♠', h: '♥', d: '♦', c: '♣' };
 
@@ -74,10 +112,13 @@ export function postiPreflop(spot) {
     const ordine = ['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN'];
     return ordine.indexOf(a) > ordine.indexOf(b);
   };
-  const open = (pos) => (pos === 'SB' ? 3 : 2.5);
-  const tre = (chi, contro) => (chi === 'BB' && contro === 'SB' ? 9 : ip(chi, contro) ? 7.5 : 10);
-  const quattro = (chi, contro) => (ip(chi, contro) ? 22 : 24);
-  const squeezeDi = (chi) => (chi === 'SB' ? 13 : chi === 'BB' ? 12 : 11);
+  // taglie della profondità dello spot (40, 60, 100, 150bb)
+  const { T, S } = taglieDi(spot);
+  const open = (pos) => (pos === 'SB' ? T.openSB : T.open);
+  const tre = (chi, contro) => (chi === 'BB' && contro === 'SB' ? T.treBetBBvsSB
+    : chi === 'SB' || chi === 'BB' ? T.treBetOOP : ip(chi, contro) ? T.treBetIP : T.treBetOOP);
+  const quattro = (chi, contro) => Math.min(S, ip(chi, contro) ? T.quattroBetIP : T.quattroBetOOP);
+  const squeezeDi = (chi) => (chi === 'SB' ? T.squeezeSB : chi === 'BB' ? T.squeezeBB : T.squeezeIP);
   if (tipo === 'vsOpen') {
     attivi.add(villain);
     puntate[villain] = open(villain);
@@ -91,7 +132,7 @@ export function postiPreflop(spot) {
     attivi.add(villain);
     puntate[hero] = tre(hero, villain);
     puntate[villain] = quattro(villain, hero);
-    note[villain] = '4bet';
+    note[villain] = puntate[villain] >= S ? 'all-in' : '4bet';
   } else if (tipo === 'squeeze') {
     attivi.add(villain).add(spot.caller);
     puntate[villain] = open(villain);
@@ -120,10 +161,10 @@ export function postiPreflop(spot) {
       stato = haFoldato ? 'fold' : 'attivo';
     }
     if (pos === hero) stato = 'hero';
-    return { pos, stato, puntata: puntate[pos] || 0, stack: 100 - (puntate[pos] || 0), nota: note[pos] };
+    return { pos, stato, puntata: puntate[pos] || 0, stack: Math.max(0, S - (puntate[pos] || 0)), nota: note[pos] };
   });
   const pot = Object.values(puntate).reduce((a, b) => a + b, 0);
-  return { posti, pot };
+  return { posti, pot, stack: S };
 }
 
 // --- Frequenze -------------------------------------------------------------
@@ -157,13 +198,19 @@ export function griglia(freq, evidenzia = null, arrivo = null) {
   return html + '</div>';
 }
 
-export function nomeRilancio(tipo) {
+// nome del rilancio nello spot; con lo spot (non solo il tipo) tiene conto dello stack:
+// a 40bb la 4bet contro il 3bet è all-in, a 40 e 60bb anche quella contro lo squeeze
+export function nomeRilancio(tipo, spot = null) {
+  if (spot && spot.tipo !== 'rfi' && rilancioAllIn(spot)) return 'All-in';
   return { rfi: 'Rilancio', vsOpen: '3bet', vs3bet: '4bet', vs4bet: 'All-in', squeeze: 'Squeeze', vsSqueeze: '4bet' }[tipo] || 'Rilancio';
 }
 
 export function legenda(spot) {
+  const azioni = azioniDi(spot);
   const nomi = spot.tipo === 'rfi'
     ? [['raise', 'Rilancia'], ['fold', 'Fold']]
-    : [['raise', nomeRilancio(spot.tipo)], ['call', spot.tipo === 'squeeze' ? 'Overcall' : 'Call'], ['fold', 'Fold']];
-  return `<div class="legenda">${nomi.map(([k, n]) => `<span><i class="q c-${k}"></i>${n}</span>`).join('')}</div>`;
+    : [['raise', nomeRilancio(spot.tipo, spot)], ['call', spot.tipo === 'squeeze' ? 'Overcall' : 'Call'], ['fold', 'Fold']]
+      .filter(([k]) => k === 'fold' || azioni.includes(k));
+  const st = stackDi(spot);
+  return `<div class="legenda">${nomi.map(([k, n]) => `<span><i class="q c-${k}"></i>${n}</span>`).join('')}${st !== 100 ? `<span class="legenda-stack">${st}bb</span>` : ''}</div>`;
 }

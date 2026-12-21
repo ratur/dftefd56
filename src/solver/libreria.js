@@ -20,8 +20,14 @@
 // Campi di `sit` usati: board (3 carte), mie, strada ('flop' o assente), pot, stack, daPagare,
 // puntataVillain, ruolo ('aggressore'|'difensore'), inPosizione, tipoPiatto ('singolo'|'3bet'),
 // heroPos e villainPos (es. 'BTN', 'BB': senza di loro non si sa quale configurazione usare →
-// null). Facoltativo: percorsoFlop (array di id del solver, se la storia del flop non è una di
-// quelle standard dell'app).
+// null; li mettono i generatori di spot e la simulazione). Facoltativi: azioniStrada ([{pos, id,
+// importo}], le azioni del flop come le scrivono generatori e simulazione: ogni puntata o rilancio
+// visto si mappa sulla misura più vicina del nodo, così anche misure diverse da quelle risolte
+// trovano un nodo), potInizio e stackInizio (piatto e stack a inizio flop, se l'eroe ha già
+// puntato), percorsoFlop (array di id del solver, se si vuole dare il percorso a mano).
+// La libreria si risolve con le stesse misure che l'app propone al flop (33% e 75%, all-in con SPR
+// basso: TAGLIE_LIBRERIA di src/postflop/misure.js), ma con un solo rilancio per strada: di fronte
+// a una 3bet sul flop non c'è un nodo e si torna null.
 
 import { RANGHI, SEMI } from '../motore/carte.js';
 
@@ -388,7 +394,8 @@ async function funzioneLettura(opzioni) {
   return (await modStrade).strategiaDaEstratto;
 }
 
-// importo di un'azione di puntata in bb (per scegliere quella più vicina alla puntata vista)
+// importo di un'azione di puntata in bb (per scegliere quella più vicina alla puntata vista),
+// quando il nodo non ha gli importi salvati
 function importoAzione(id, pot, stack, base) {
   if (id === 'allin') return stack;
   const m = /^bet(\d+)$/.exec(id);
@@ -412,6 +419,39 @@ export function puntataPiuVicina(azioni, importo, pot, stack, base = 0) {
 }
 
 const chiaveNodo = (percorso) => percorso.join(',');
+
+const AGGRESSIVA = (id) => id === 'allin' || /^bet\d+$/.test(id) || /^raise/.test(id);
+
+/**
+ * Il percorso nell'estratto per le azioni viste sul flop ([{ id, importo }], importo = totale messo
+ * sulla strada): check, call e fold restano uguali, puntate e rilanci vanno sull'azione aggressiva
+ * del nodo con l'importo più vicino (scala logaritmica). null se un nodo manca.
+ */
+export function percorsoDaAzioni(estratto, azioni, pot, stack) {
+  const percorso = [];
+  let base = 0;
+  for (const a of azioni) {
+    const nodo = estratto.nodi[chiaveNodo(percorso)];
+    if (!nodo) return null;
+    if (!AGGRESSIVA(a.id)) {
+      if (!nodo.azioni.includes(a.id)) return null;
+      percorso.push(a.id);
+      continue;
+    }
+    let migliore = null, dMin = Infinity;
+    nodo.azioni.forEach((id, i) => {
+      if (!AGGRESSIVA(id)) return;
+      const x = nodo.importi ? nodo.importi[i] : importoAzione(id, pot, stack, base);
+      if (!(x > 0) || !(a.importo > 0)) return;
+      const d = Math.abs(Math.log(x / a.importo));
+      if (d < dMin) { dMin = d; migliore = id; }
+    });
+    if (!migliore) return null;
+    percorso.push(migliore);
+    base = a.importo;
+  }
+  return percorso;
+}
 
 function cercaCombo(nodo, mie) {
   const [a, b] = mie;
@@ -448,13 +488,20 @@ export async function strategiaFlopDaLibreria(sit, opzioni = {}) {
   const pot = meta.pot || voce.pot || sit.pot;
   const stack = meta.stack || voce.stack || sit.stack;
   // il piatto dell'app deve essere quello risolto (altrimenti non è la stessa situazione)
-  if (sit.pot > 0 && Math.abs(sit.pot - pot) / pot > 0.15) return null;
-  if (sit.stack > 0 && Math.abs(sit.stack - stack) / stack > 0.15) return null;
+  const potApp = sit.potInizio > 0 ? sit.potInizio : sit.pot;
+  const stackApp = sit.stackInizio > 0 ? sit.stackInizio : sit.stack;
+  if (potApp > 0 && Math.abs(potApp - pot) / pot > 0.15) return null;
+  if (stackApp > 0 && Math.abs(stackApp - stack) / stack > 0.15) return null;
 
   // percorso: OOP parla per primo
   let percorso;
   if (Array.isArray(sit.percorsoFlop)) percorso = sit.percorsoFlop.slice();
-  else {
+  else if (Array.isArray(sit.azioniStrada)) {
+    // le azioni del flop dei due giocatori (un fold o un terzo giocatore: niente libreria)
+    if (sit.azioniStrada.some((a) => a.id === 'fold' || (a.pos && sit.villainPos && a.pos !== sit.heroPos && a.pos !== sit.villainPos))) return null;
+    percorso = percorsoDaAzioni(estratto, sit.azioniStrada, pot, stack);
+    if (!percorso) return null;
+  } else {
     const puntata = sit.daPagare > 0 ? (sit.puntataVillain || sit.daPagare) : 0;
     const prefisso = sit.inPosizione ? [] : ['check'];
     if (puntata > 0) {
@@ -467,6 +514,8 @@ export async function strategiaFlopDaLibreria(sit, opzioni = {}) {
   }
   const nodo = estratto.nodi[chiaveNodo(percorso)];
   if (!nodo) return null;
+  // il nodo deve essere dell'eroe (OOP o IP)
+  if (nodo.giocatore && nodo.giocatore !== (sit.inPosizione ? 'IP' : 'OOP')) return null;
 
   const mieUsate = trasformaCarte(vicino, sit.mie);
   const leggiStrategia = await funzioneLettura(opzioni);

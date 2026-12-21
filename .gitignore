@@ -19,3 +19,4 @@ desktop.ini
 *.tmp
 node_modules/
 .claude/settings.local.json
+tools/preflop/stato/

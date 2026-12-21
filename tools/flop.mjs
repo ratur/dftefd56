@@ -24,11 +24,27 @@
 // QUALI CONFIGURAZIONI
 //
 // Le stesse di CONFIGURAZIONI in src/postflop/spot.js, con piatto e stack calcolati allo stesso
-// modo (preparaPreflop), in ordine di frequenza nell'app.
+// modo (preparaPreflop), in ordine di frequenza nell'app. Solo stack da 100bb: con stack diversi
+// (filtro stack dell'app) la libreria non trova il piatto giusto e l'app usa l'approssimazione.
+//
+// ---------------------------------------------------------------------------
+// QUALI MISURE
+//
+// Le stesse che l'app propone al flop (src/postflop/misure.js: 33% e 75%, all-in solo con SPR ≤ 2,
+// rilancio 3x), così ogni bottone del flop ha il suo nodo. L'albero resta piccolo per stare nei
+// ~20 minuti a flop: un rilancio al flop e al turn, nessuno al river, e al turn e al river solo la
+// puntata 75% (vedi taglieLibreria). Nell'app al flop si possono fare fino a 2 rilanci: di fronte
+// a una 3bet sul flop la libreria non ha il nodo e si usa l'approssimazione.
 
 import { RANGHI, SEMI } from '../src/motore/carte.js';
 import { rangeDopo, tagliaRilancio } from '../src/motore/range.js';
 import { formaCanonica, struttura, distanzaFlop, ORDINE_POSTFLOP, nomeConfigurazione } from '../src/solver/libreria.js';
+import { TAGLIE_LIBRERIA, MAX_RILANCI_LIBRERIA } from '../src/postflop/misure.js';
+
+/** Taglie e rilanci con cui si risolvono i flop della libreria (le passa tools/presolvi.mjs). */
+export function taglieLibreria() {
+  return { taglie: TAGLIE_LIBRERIA, maxRilanci: MAX_RILANCI_LIBRERIA };
+}
 
 // ---------------------------------------------------------------------------
 // Flop
