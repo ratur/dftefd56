@@ -33,9 +33,13 @@ function categoriePrefisso(s, prefisso) {
 
 const precisione = (c) => (c.n > 0 ? c.punti / c.n : 0);
 
-// XP per passare dal livello n al n+1 (stessa formula dei progressi)
+// XP per passare dal livello n al n+1: copia della curva di progressi.js (xpPerLivello), tenuta
+// qui per non importare progressi.js (che importa questo file). Se cambi una, cambia anche l'altra.
+const XP_LIVELLO_PIENO = 2400;
 export function xpPerLivello(n) {
-  return Math.round(80 + 30 * Math.pow(n, 1.35));
+  const k = Math.max(1, Math.floor(num(n) || 1));
+  if (k <= 6) return 80 + 90 * (k - 1);
+  return Math.min(XP_LIVELLO_PIENO, 530 + 150 * (k - 6));
 }
 
 export function livelloDaXp(xp) {
@@ -118,10 +122,32 @@ function precisa(id, nome, descrizione, icona, livello, leggi, minimo, percento)
   };
 }
 
-const MODI_ELO = { preflop: 'preflop', postflop: 'postflop', mano: 'mani complete' };
-function traguardoElo(modo, valore, nome, icona, livello) {
-  return soglia(`elo-${modo}-${valore}`, nome, `ELO ${MODI_ELO[modo]} a ${valore}`, icona, livello,
+// Traguardi ELO: all'inizio di una fascia (limiti di FASCE in progressi.js, copiati qui per non
+// importare quel modulo: Oro 1100, Platino 1300, Diamante 1450, Maestro 1600).
+const MODI_ELO = { preflop: 'nel preflop', postflop: 'nel postflop', mano: 'nelle mani complete' };
+const INIZIO_FASCIA = {
+  oro: ['Oro', 1100], platino: ['Platino', 1300], diamante: ['Diamante', 1450], maestro: ['Maestro', 1600],
+};
+function traguardoElo(modo, fascia, nome, icona, livello) {
+  const [nomeFascia, valore] = INIZIO_FASCIA[fascia];
+  return soglia(`elo-${modo}-${fascia}`, nome, `Arriva in ${nomeFascia} (ELO ${valore}) ${MODI_ELO[modo]}`, icona, livello,
     (s) => elo(s, modo), valore);
+}
+
+// I traguardi ELO di prima avevano soglie tonde (1200, 1400, 1600, 1800): chi li aveva presi tiene
+// la medaglia della fascia corrispondente (sotto o uguale), senza riprenderne gli XP.
+const ELO_VECCHI = { 1200: 'oro', 1400: 'platino', 1600: 'diamante', 1800: 'maestro' };
+const ELO_VECCHI_MANO = { 1200: 'oro', 1600: 'maestro' };
+export function migraTraguardi(presi) {
+  const out = { ...(presi || {}) };
+  for (const k of Object.keys(out)) {
+    const m = /^elo-(preflop|postflop|mano)-(\d+)$/.exec(k);
+    if (!m) continue;
+    const nuovo = (m[1] === 'mano' ? ELO_VECCHI_MANO : ELO_VECCHI)[m[2]];
+    if (nuovo && !out[`elo-${m[1]}-${nuovo}`]) out[`elo-${m[1]}-${nuovo}`] = out[k];
+    delete out[k];
+  }
+  return out;
 }
 
 const POSIZIONI_APERTURA = ['UTG', 'HJ', 'CO', 'BTN', 'SB'];
@@ -151,16 +177,16 @@ export const TRAGUARDI = [
   soglia('maratona', 'Sessione maratona', '100 decisioni in un solo giorno', '🏃', 'argento', giornoMigliore, 100),
 
   // ELO per modalità
-  traguardoElo('preflop', 1200, 'Range in tasca', '📈', 'bronzo'),
-  traguardoElo('preflop', 1400, 'Tabellina preflop', '📊', 'argento'),
-  traguardoElo('preflop', 1600, 'Chart vivente', '🧠', 'argento'),
-  traguardoElo('preflop', 1800, 'Maestro del preflop', '👑', 'oro'),
-  traguardoElo('postflop', 1200, 'Legge il board', '🔍', 'bronzo'),
-  traguardoElo('postflop', 1400, 'Cbet con criterio', '🎯', 'argento'),
-  traguardoElo('postflop', 1600, 'River senza paura', '🌊', 'argento'),
-  traguardoElo('postflop', 1800, 'Mago del postflop', '🧙', 'oro'),
-  traguardoElo('mano', 1200, 'Mani da adulto', '🤝', 'bronzo'),
-  traguardoElo('mano', 1600, 'Squalo al tavolo', '🦈', 'oro'),
+  traguardoElo('preflop', 'oro', 'Range in tasca', '📈', 'bronzo'),
+  traguardoElo('preflop', 'platino', 'Tabellina preflop', '📊', 'argento'),
+  traguardoElo('preflop', 'diamante', 'Chart vivente', '🧠', 'argento'),
+  traguardoElo('preflop', 'maestro', 'Maestro del preflop', '👑', 'oro'),
+  traguardoElo('postflop', 'oro', 'Legge il board', '🔍', 'bronzo'),
+  traguardoElo('postflop', 'platino', 'Cbet con criterio', '🎯', 'argento'),
+  traguardoElo('postflop', 'diamante', 'River senza paura', '🌊', 'argento'),
+  traguardoElo('postflop', 'maestro', 'Mago del postflop', '🧙', 'oro'),
+  traguardoElo('mano', 'oro', 'Mani da adulto', '🤝', 'bronzo'),
+  traguardoElo('mano', 'maestro', 'Squalo al tavolo', '🦈', 'oro'),
 
   // precisione su categorie
   precisa('muro-bb', 'Muro del BB', 'Almeno 85% di precisione difendendo il BB contro un\'apertura (50+ decisioni)', '🧱', 'argento',

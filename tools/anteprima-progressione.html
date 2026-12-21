@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Anteprima progressione</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../progressione.css">
+<style>
+  #app { padding: 6px 14px 80px; }
+  .ant > h2 { font-size: 15px; color: var(--oro); margin: 26px 0 4px; border-top: 1px solid var(--linea); padding-top: 14px; }
+  .ant > .nota-ant { color: var(--tenue); font-size: 12px; margin: 0 0 6px; }
+  .cornice-popup { position: relative; height: 560px; border: 1px dashed var(--linea); border-radius: 12px; overflow: hidden; transform: translateZ(0); }
+  .cornice-popup .velo, .cornice-popup .pg-promo { position: absolute; }
+  .riga-badge { display: flex; flex-direction: column; gap: 6px; }
+  .mini-fila { display: flex; flex-wrap: wrap; gap: 6px; }
+  #ultimo { position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; background: #000c; color: var(--oro); font: 12px monospace; padding: 8px 12px; }
+  .apri { margin: 4px 0 8px; }
+</style>
+</head>
+<body>
+<div id="app" class="ant"></div>
+<div id="ultimo">ultimo data-a: —</div>
+<div id="schermo"></div>
+<script type="module">
+import * as G from '../src/ui/progressione.js';
+
+const F = (id, nome, gradino, colore, min, max, progresso, prossima) => ({ id, nome, gradino, etichetta: id === 'solver' ? 'Solver' : `${nome} ${['', 'I', 'II', 'III'][gradino]}`, colore, min, max, progresso, prossima });
+const bronzo1 = F('bronzo', 'Bronzo', 1, '#c08350', 750, 800, 0.1, 'Bronzo II');
+const argento3 = F('argento', 'Argento', 3, '#b9c4cc', 1000, 1050, 0.95, 'Oro I');
+const oro1 = F('oro', 'Oro', 1, '#e8b931', 1050, 1100, 0.04, 'Oro II');
+const oro2 = F('oro', 'Oro', 2, '#e8b931', 1100, 1150, 0.4, 'Oro III');
+const platino2 = F('platino', 'Platino', 2, '#5fd3c6', 1250, 1300, 0.7, 'Platino III');
+const diamante1 = F('diamante', 'Diamante', 1, '#6aa8ff', 1350, 1400, 0.2, 'Diamante II');
+const solver = F('solver', 'Solver', 1, '#ff6b81', 1650, null, 1, null);
+
+// storico: 30 giorni con buchi
+const storico = [];
+let elo = 1000;
+for (let i = 0; i < 30; i++) {
+  if (i % 4 === 2) continue;
+  elo += Math.round(Math.sin(i * 1.3) * 18 + 5);
+  const d = new Date(Date.UTC(2026, 10, 22 + i));
+  storico.push({ g: d.toISOString().slice(0, 10), elo });
+}
+const storicoSolver = storico.map((p, i) => ({ g: p.g, elo: 1560 + i * 9 }));
+
+const situazioni = [
+  { id: 'pre-apertura', nome: 'Aperture', elo: 1182, n: 214, fascia: oro3(), perditaMedia: 0.12 },
+  { id: 'pre-difesa-bb', nome: 'Difesa dal BB', elo: 948, n: 88, fascia: F('argento', 'Argento', 1, '#b9c4cc', 900, 950, 0.96, 'Argento II'), perditaMedia: 0.94 },
+  { id: 'pre-3bet', nome: '3bet e squeeze', elo: 1066, n: 41, fascia: oro1, perditaMedia: 0.41 },
+  { id: 'pre-vs3bet', nome: 'Contro 3bet', elo: 1012, n: 35, fascia: argento3, perditaMedia: 0.66 },
+  { id: 'post-cbet', nome: 'C-bet', elo: 1260, n: 120, fascia: platino2, perditaMedia: 0.05 },
+  { id: 'post-difesa', nome: 'Difesa contro c-bet', elo: 890, n: 64, fascia: F('bronzo', 'Bronzo', 3, '#c08350', 850, 900, 0.8, 'Argento I'), perditaMedia: 1.38 },
+  { id: 'river', nome: 'River', elo: 1105, n: 22, fascia: oro2, perditaMedia: 0.3 },
+  { id: 'multiway', nome: 'Piatti a tre', elo: 1040, n: 6, fascia: argento3, perditaMedia: 0.7 },
+  { id: 'turn-lungo', nome: 'Turn dopo check-raise al flop in piatto rilanciato fuori posizione', elo: 1001, n: 3, fascia: argento3, perditaMedia: 0 },
+  { id: 'nuovo', nome: 'Gruppo nuovo', elo: null, n: 0, fascia: null, perditaMedia: null },
+];
+function oro3() { return F('oro', 'Oro', 3, '#e8b931', 1150, 1200, 0.64, 'Platino I'); }
+
+const OGGI = '2026-12-21'; // lunedì
+const giornaliere = [
+  { id: 'm1', titolo: '15 decisioni perfette', descrizione: 'Scegli la mossa migliore 15 volte', fatto: 7, obiettivo: 15, xp: 60, completata: false, scade: OGGI },
+  { id: 'm2', titolo: 'Difendi il BB', descrizione: '10 decisioni dal grande buio', fatto: 10, obiettivo: 10, xp: 40, completata: true, scade: OGGI },
+  { id: 'm3', titolo: 'Una mano completa con aderenza almeno all’80% senza mai perdere più di mezzo buio a decisione', descrizione: '', fatto: 0, obiettivo: 1, xp: 80, completata: false, scade: OGGI },
+];
+const settimanale = { id: 's1', titolo: 'Settimana da regular', descrizione: '200 decisioni in tutte le modalità', fatto: 134, obiettivo: 200, xp: 300, completata: false, scade: '2026-12-27' };
+
+const SBLOCCHI = [
+  { livello: 3, tipo: 'tavolo', id: 'blu', nome: 'Feltro blu', anteprima: 'radial-gradient(ellipse at 50% 40%, #2d6fb0, #1b3f6b 70%)' },
+  { livello: 8, tipo: 'tavolo', id: 'rosso', nome: 'Feltro rosso', anteprima: 'radial-gradient(ellipse at 50% 40%, #b23a3a, #6b1b1b 70%)' },
+  { livello: 15, tipo: 'tavolo', id: 'notte', nome: 'Casinò di notte', anteprima: 'radial-gradient(ellipse at 50% 40%, #3a3a5a, #121225 70%)' },
+  { livello: 4, tipo: 'dorso', id: 'blu', nome: 'Dorso blu', anteprima: 'repeating-linear-gradient(45deg, #23508b 0 4px, #1a3d6d 4px 8px)' },
+  { livello: 12, tipo: 'dorso', id: 'oro', nome: 'Dorso oro', anteprima: 'repeating-linear-gradient(45deg, #d3a23c 0 4px, #8f6a1c 4px 8px)' },
+  { livello: 2, tipo: 'avatar', id: 'squalo', nome: 'Squalo', anteprima: '🦈' },
+  { livello: 5, tipo: 'avatar', id: 'drago', nome: 'Drago', anteprima: '🐉' },
+  { livello: 10, tipo: 'avatar', id: 'robot', nome: 'Robot GTO', anteprima: '🤖' },
+  { livello: 20, tipo: 'avatar', id: 'corona', nome: 'Re del tavolo', anteprima: '👑' },
+  { livello: 6, tipo: 'cornice', id: 'argento', nome: 'Argento', anteprima: '#b9c4cc' },
+  { livello: 14, tipo: 'cornice', id: 'arcobaleno', nome: 'Arcobaleno', anteprima: 'conic-gradient(#e5534b, #e6b84f, #3fbf74, #6aa8ff, #c77dff, #e5534b)' },
+];
+
+const sezioni = [
+  ['badgeFascia', 'grande, provvisorio, in cima, vuota; poi le piccole', `<div class="riga-badge">
+    ${G.badgeFascia(oro2)}
+    ${G.badgeFascia(bronzo1, { provvisorio: true })}
+    ${G.badgeFascia(solver)}
+    ${G.badgeFascia(null)}
+    <div class="mini-fila">${[bronzo1, argento3, oro2, platino2, diamante1, solver].map((f) => G.badgeFascia(f, { piccolo: true })).join('')}${G.badgeFascia(oro1, { piccolo: true, provvisorio: true })}${G.badgeFascia(null, { piccolo: true })}</div>
+  </div>`],
+  ['selettoreGrafico + graficoElo', 'tocca un punto per vedere il valore', `${G.selettoreGrafico('medio')}${G.graficoElo(storico)}`],
+  ['graficoElo: Solver in cima', '', G.graficoElo(storicoSolver)],
+  ['graficoElo: un punto solo', '', G.graficoElo([{ g: OGGI, elo: 1034 }])],
+  ['graficoElo: nessun dato', '', G.graficoElo([])],
+  ['rigaPerdita', '0 · 0,04 · 0,3 stimata · 0,8 · 2,5', [0, 0.04, [0.3, true], 0.8, 2.5].map((x) => Array.isArray(x) ? G.rigaPerdita(...x) : G.rigaPerdita(x)).join(' &nbsp; ')],
+  ['mappaSituazioni', 'ordinata per ELO, 3 forti, 3 deboli, pochi dati in grigio', G.mappaSituazioni(situazioni)],
+  ['mappaSituazioni: vuota', '', G.mappaSituazioni([])],
+  ['pannelloMissioni', 'oggi = lunedì 21 dicembre', G.pannelloMissioni({ giornaliere, settimanale, oggi: OGGI })],
+  ['pannelloMissioni: vuoto', '', G.pannelloMissioni({})],
+  ['grigliaSblocchi', 'livello 9, scelte: tavolo blu, avatar drago', G.grigliaSblocchi(SBLOCCHI, 9, { tavolo: 'blu', avatar: 'drago' })],
+];
+
+const popup = {
+  'promo-su': () => G.schermataPromozione({ fasciaPrima: argento3, fasciaDopo: oro1, direzione: 'su' }),
+  'promo-solver': () => G.schermataPromozione({ fasciaPrima: F('maestro', 'Maestro', 3, '#c77dff', 1600, 1650, 0.98, 'Solver'), fasciaDopo: solver, direzione: 'su' }),
+  'promo-giu': () => G.schermataPromozione({ fasciaPrima: oro1, fasciaDopo: argento3, direzione: 'giu' }),
+  'riepilogo-s': () => G.riepilogoSessione({ voto: 'S', precisione: 0.97, perditaMedia: 0.03, bonusXp: 80, migliore: { gruppo: { id: 'river', nome: 'River' }, perditaBb: 0, perditaStimata: false }, peggiore: { gruppo: { id: 'post-difesa', nome: 'Difesa contro c-bet' }, perditaBb: 0.4 }, n: 20 }),
+  'riepilogo-d': () => G.riepilogoSessione({ voto: 'D', precisione: 0.41, perditaMedia: 1.62, bonusXp: 0, migliore: 'Aperture dal CO', peggiore: { nome: 'Turn dopo check-raise al flop in piatto rilanciato fuori posizione', perditaBb: 4.5 }, n: 20 }),
+  'riepilogo-vuoto': () => G.riepilogoSessione({}),
+  'sblocco-1': () => G.avvisoSblocco([SBLOCCHI[0]]),
+  'sblocco-3': () => G.avvisoSblocco([SBLOCCHI[1], SBLOCCHI[7], SBLOCCHI[10]]),
+};
+
+document.getElementById('app').innerHTML = '<h1 style="color:var(--oro);font-size:20px;margin:10px 0 0">Anteprima progressione</h1>'
+  + sezioni.map(([t, n, h]) => `<h2>${t}</h2>${n ? `<p class="nota-ant">${n}</p>` : ''}${h}`).join('')
+  + Object.entries(popup).map(([k, f]) => `<h2>${k}</h2><button class="chip apri" data-apri="${k}">Apri a schermo intero</button><div class="cornice-popup">${f()}</div>`).join('');
+
+document.addEventListener('click', (e) => {
+  const ap = e.target.closest('[data-apri]');
+  if (ap) { document.getElementById('schermo').innerHTML = popup[ap.dataset.apri](); return; }
+  const el = e.target.closest('[data-a]');
+  if (!el) return;
+  const d = el.dataset;
+  document.getElementById('ultimo').textContent = `ultimo data-a: ${d.a}${d.t ? ' t=' + d.t : ''}${d.v ? ' v=' + d.v : ''}`;
+  if (d.a === 'chiudi-popup' && e.target === el) document.getElementById('schermo').innerHTML = '';
+});
+</script>
+</body>
+</html>

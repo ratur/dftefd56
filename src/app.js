@@ -11,6 +11,11 @@ import { registraPWA, preparaInstallazione } from './pwa.js';
 import { risolviPerHero, spiegaSoluzione } from './allenamento/solver.js';
 import { spiegaPreflop } from './allenamento/spiegazioni.js';
 import { TRAGUARDI } from './traguardi.js';
+import { SBLOCCHI, classiTema, classeCornice } from './sblocchi.js';
+import {
+  badgeFascia, graficoElo, selettoreGrafico, mappaSituazioni, rigaPerdita, pannelloMissioni,
+  schermataPromozione, riepilogoSessione, grigliaSblocchi, avvisoSblocco,
+} from './ui/progressione.js';
 
 const app = document.getElementById('app');
 const S = {
@@ -24,8 +29,10 @@ const S = {
   mano: null, // stato della mano completa
   passoMano: null, // ultimo risultato di avanza()
   rangeVista: { tipo: 'rfi', hero: 'UTG', villain: null },
-  popup: null,
-  sessione: { n: 0, punti: 0 },
+  popup: null, // popup in vista: { tipo: 'testo' | 'promo' | 'sessione' | 'sblocco' | 'missioni', ... }
+  coda: [], // popup in attesa, in ordine
+  gruppo: null, // allenamento mirato su un gruppo di situazioni (id di P.GRUPPI)
+  modoGrafico: 'medio',
 };
 
 // ------------------------------------------------------------------ suoni
@@ -64,7 +71,9 @@ function vai(schermata, extra = {}) {
 function disegna() {
   if (S.schermata === 'home' && P.profiloAttivo()?.nuovo) S.schermata = 'benvenuto';
   const f = SCHERMATE[S.schermata] || SCHERMATE.home;
+  applicaTema();
   app.innerHTML = f() + (S.popup ? popupHtml() : '');
+  if (S.popup?.tipo === 'missioni') chiudiDaSolo(S.popup);
   if (S.schermata === 'home') {
     const b = document.getElementById('installa');
     if (b) preparaInstallazione(b);
@@ -102,8 +111,9 @@ function home() {
         <div class="xp"><div class="xp-pieno" style="width:${(lv.dentro / lv.serve) * 100}%"></div></div>
         <small>${lv.dentro} / ${lv.serve} XP al livello ${lv.n + 1}</small>
       </div>
-      <div class="elo-box"><b>${elo}</b><small>ELO · ${P.gradoElo(elo)}</small></div>
+      <div class="elo-box"><b>${elo}</b><small>ELO medio</small></div>
     </section>
+    <div class="fascia-home" data-a="vai" data-s="statistiche">${badgeFascia(P.fasciaDi(elo), { provvisorio: tot < P.DECISIONI_PROVVISORIO })}</div>
     <section class="giornata">
       <div class="anello" style="--p:${ob * 360}deg"><span>${oggi}</span></div>
       <div>
@@ -112,12 +122,14 @@ function home() {
       </div>
     </section>
     ${serveBackup ? `<button class="avviso-backup" data-a="vai" data-s="profilo">💾 Hai ${tot} decisioni: salva un backup del profilo, così non le perdi se cambi telefono.</button>` : ''}
+    ${missioniMini()}
     <section class="modi">
-      ${modo('preflop', '🂡', 'Preflop', 'Aperture, difese, 3bet e 4bet per posizione', d.elo.preflop)}
-      ${modo('postflop', '🃏', 'Postflop', 'Flop, turn e river: c-bet, difese, rilanci', d.elo.postflop)}
-      ${modo('mano', '♠', 'Mano completa', 'Una mano intera a 6: gli avversari giocano da soli', d.elo.mano)}
-      ${modo('casuale', '🎲', 'Casuale', 'Situazioni a sorpresa da tutte e tre le modalità', P.eloMedio())}
+      ${modo('preflop', '🂡', 'Preflop', 'Aperture, difese, 3bet e 4bet per posizione', d.elo.preflop, d.partite.preflop)}
+      ${modo('postflop', '🃏', 'Postflop', 'Flop, turn e river: c-bet, difese, rilanci', d.elo.postflop, d.partite.postflop)}
+      ${modo('mano', '♠', 'Mano completa', 'Una mano intera a 6: gli avversari giocano da soli', d.elo.mano, d.partite.mano)}
+      ${modo('casuale', '🎲', 'Casuale', 'Situazioni a sorpresa (e più spesso i tuoi punti deboli)', P.eloMedio(), tot)}
     </section>
+    ${prossimoSbloccoHtml()}
     <section class="altri">
       <button class="riquadro" data-a="ripassa" ${d.errori.length ? '' : 'disabled'}>📚 Ripassa errori <small class="${d.errori.length ? '' : 'zero'}">${d.errori.length}</small></button>
       <button class="riquadro" data-a="vai" data-s="range">🔢 Tabelle range</button>
@@ -130,12 +142,64 @@ function home() {
   </main>`;
 }
 
-function modo(id, icona, nome, desc, elo) {
+function modo(id, icona, nome, desc, elo, partite) {
   return `<button class="modo" data-a="vai" data-s="scegli-${id}">
     <span class="icona">${icona}</span>
     <span class="modo-testo"><b>${nome}</b><small>${desc}</small></span>
-    <span class="modo-elo">${elo}<small>${P.gradoElo(elo)}</small></span>
+    <span class="modo-elo">${elo}${badgeFascia(P.fasciaDi(elo), { piccolo: true, provvisorio: partite < P.DECISIONI_PROVVISORIO })}</span>
   </button>`;
+}
+
+// missioni di oggi in poche righe: tocca per la schermata completa
+function missioniMini() {
+  const m = P.missioni();
+  const fatte = m.giornaliere.filter((x) => x.completata).length;
+  const riga = (x) => `<li class="${x.completata ? 'fatta' : ''}"><span>${x.completata ? '✓ ' : ''}${x.titolo}</span><i><b style="width:${Math.min(100, (x.fatto / Math.max(1, x.obiettivo)) * 100)}%"></b></i><small>${x.fatto}/${x.obiettivo}</small></li>`;
+  return `<div class="missioni-mini" data-a="vai" data-s="missioni" role="button" tabindex="0">
+    <div class="mm-testa"><b>🎯 Missioni di oggi</b><small>${fatte}/${m.giornaliere.length} · tutte ›</small></div>
+    <ul>${m.giornaliere.map(riga).join('')}</ul>
+  </div>`;
+}
+
+const NOME_TIPO_SBLOCCO = { tavolo: 'tavolo', dorso: 'dorso', avatar: 'avatar', cornice: 'cornice' };
+function prossimoSbloccoHtml() {
+  const s = P.prossimoSblocco();
+  if (!s) return '<button class="prossimo-sblocco" data-a="vai" data-s="personalizza">🎨 Hai sbloccato tutto: <b>Personalizza</b></button>';
+  return `<button class="prossimo-sblocco" data-a="vai" data-s="personalizza">🎁 Al livello ${s.livello}: <b>${s.nome}</b> <small>(${NOME_TIPO_SBLOCCO[s.tipo]}) · Personalizza ›</small></button>`;
+}
+
+function missioniSchermata() {
+  const m = P.missioni();
+  return `${barraSu('Missioni')}
+  <main class="scegli">
+    ${pannelloMissioni(m)}
+    <p class="aiuto">Tre missioni nuove ogni giorno (una sul tuo punto debole, quando ce n'è uno) e una per la settimana. Le decisioni contano in qualsiasi modalità; gli XP arrivano appena la missione è completa.</p>
+  </main>`;
+}
+
+function personalizza() {
+  const lv = P.livello().n;
+  const prof = P.profiloAttivo();
+  const avatarId = SBLOCCHI.find((s) => s.tipo === 'avatar' && s.anteprima === prof.avatar)?.id;
+  return `${barraSu('Personalizza', `<span class="pill">Livello ${lv}</span>`)}
+  <main class="scegli personalizza">
+    <div class="anteprima-tema">
+      <span class="avatar ${classeCornice(P.tema().cornice)}">${prof.avatar}</span>
+      <div class="carta coperta"></div><div class="carta coperta"></div>
+      <div class="feltro mini-feltro"></div>
+    </div>
+    <p class="aiuto">Tavoli, dorsi delle carte, avatar e cornici si sbloccano salendo di livello. Tocca per usarli.</p>
+    ${grigliaSblocchi(SBLOCCHI, lv, { ...P.tema(), avatar: avatarId })}
+  </main>`;
+}
+
+// classi del tema sul body, senza toccare le altre
+function applicaTema() {
+  const b = document.body;
+  if (!b) return;
+  const voglio = classiTema(P.tema()).split(' ').filter(Boolean);
+  for (const c of [...b.classList]) if (/^(tavolo|dorso|cornice)-/.test(c) && !voglio.includes(c)) b.classList.remove(c);
+  for (const c of voglio) b.classList.add(c);
 }
 
 // ------------------------------------------------------------------ scelta allenamento
@@ -197,7 +261,49 @@ function scegliMano() {
 }
 
 // ------------------------------------------------------------------ allenamento (preflop/postflop/ripasso)
+// Allenamento mirato: uno spot del gruppo di situazioni (vedi P.gruppoDi). null se il gruppo non
+// si può generare come spot singolo (mani complete, altro): chi chiama ripiega sulla modalità.
+const caso = (lista) => lista[Math.floor(Math.random() * lista.length)];
+const GRUPPI_MANO = ['mano-preflop', 'mano-postflop', 'mano-river'];
+function spotDiGruppo(id) {
+  const pre = (tipo, posizioni) => {
+    const ok = spotValidi().filter((s) => s.tipo === tipo && (!posizioni || posizioni.includes(s.hero)));
+    const hero = ok.length ? caso([...new Set(ok.map((s) => s.hero))]) : 'tutte';
+    return spotDaPreflop(generaSpotPreflop({ tipo, posizione: hero }));
+  };
+  const post = (strada, ruolo) => spotDaPostflop(generaSpotPostflop(Math.random, ruolo ? { strada, ruolo } : { strada }));
+  switch (id) {
+    case 'pre-apertura': return pre('rfi', ['UTG', 'HJ', 'CO']);
+    case 'pre-rubata': return pre('rfi', ['BTN', 'SB']);
+    case 'pre-difesa-bb': return pre('vsOpen', ['BB']);
+    case 'pre-contro-apertura': return pre('vsOpen', ['UTG', 'HJ', 'CO', 'BTN', 'SB']);
+    case 'pre-vs3bet': return pre('vs3bet');
+    case 'pre-vs4bet': return pre('vs4bet');
+    case 'pre-squeeze': return pre(Math.random() < 0.6 ? 'squeeze' : 'vsSqueeze');
+    case 'post-cbet': return post('flop', 'aggressore');
+    case 'post-difesa': return post('flop', 'difensore');
+    case 'post-turn-attacco': return post('turn', 'aggressore');
+    case 'post-turn-difesa': return post('turn', 'difensore');
+    case 'river': return post('river');
+    case 'multiway':
+      try { return spotDaPostflop(generaSpotMultiway(Math.random, {})); } catch (e) { return null; }
+    default: return null;
+  }
+}
+
+// il gruppo si può pescare con questi filtri della modalità casuale?
+function gruppoInCasuale(id, f) {
+  if (id.startsWith('pre-')) return f.preflop === 'si';
+  if (GRUPPI_MANO.includes(id)) return f.mano === 'si';
+  if (id === 'altro') return false;
+  return f.postflop === 'si';
+}
+
 function nuovoSpot(modo) {
+  if (S.gruppo) {
+    const c = spotDiGruppo(S.gruppo);
+    if (c) return c;
+  }
   if (S.casuale) {
     if (modo === 'preflop') return spotDaPreflop(generaSpotPreflop({}));
     return spotDaPostflop(Math.random() < 0.15 ? generaSpotMultiway(Math.random, {}) : generaSpotPostflop(Math.random, {}));
@@ -225,6 +331,8 @@ function spotDaPreflop(s) {
     heroPos: s.spot.hero,
     posti,
     pot,
+    strada: 'preflop',
+    numeroGiocatori: 2,
     board: [],
     storia: [],
     ripasso: { tipo: 'preflop', spot: s.spot, mano: s.mano, carte: s.carte },
@@ -263,6 +371,8 @@ function spotDaPostflop(g) {
     texture: texture(sit.board).descrizione,
     categoria: `post:${sit.strada}:${sit.ruolo}:${sit.inPosizione ? 'ip' : 'oop'}${multi ? ':mw' : ''}`,
     multi,
+    strada: sit.strada,
+    numeroGiocatori: g.numeroGiocatori || 2,
     difficoltaExtra: bonusStrada,
     ripasso: { tipo: 'postflop', gen: g },
   };
@@ -278,10 +388,19 @@ function chiediSolver(c, sit) {
       c.azioni = res.azioni;
       c.freq = res.freq;
       c.spiegazione = spiegaSoluzione(res);
+      c.ev = evDelle(res.ev, c.azioni);
       c.daSolver = true;
     }
     if (S.corrente === c && !S.risposta && S.schermata === 'allena') disegna();
   });
+}
+
+// EV in bb del solver, solo per le azioni proposte (null se mancano)
+function evDelle(ev, azioni) {
+  if (!ev) return null;
+  const out = {};
+  for (const a of azioni || []) if (Number.isFinite(ev[a.id])) out[a.id] = ev[a.id];
+  return Object.keys(out).length ? out : null;
 }
 
 function spotDaRipasso(r) {
@@ -292,9 +411,9 @@ function spotDaRipasso(r) {
 function allena() {
   const c = S.corrente;
   const r = S.risposta;
-  const modoNome = S.ripasso ? 'Ripasso' : S.casuale ? `🎲 ${P.MODI[c.modo]}` : P.MODI[c.modo];
+  const nomeGruppo = S.gruppo && P.GRUPPI.find((g) => g.id === S.gruppo)?.nome;
+  const modoNome = S.ripasso ? 'Ripasso' : nomeGruppo ? `🎯 ${nomeGruppo}` : S.casuale ? `🎲 ${P.MODI[c.modo]}` : P.MODI[c.modo];
   const elo = P.stato().elo[c.modo];
-  const sess = S.sessione.n ? `${Math.round((S.sessione.punti / S.sessione.n) * 100)}%` : '–';
   return `${barraSu(modoNome, `<span class="pill">ELO ${elo}</span><span class="pill">🔥${P.stato().serie}</span>`)}
   <main class="allena">
     ${tavolo({ posti: c.posti, heroPos: c.heroPos, board: c.board, pot: c.pot, mieCarte: c.carte })}
@@ -304,10 +423,24 @@ function allena() {
       ${c.texture ? `<small class="tex">Board: ${c.texture}</small>` : ''}
       ${c.daSolver ? '<small class="solver">⚡ Risolto dal solver</small>' : ''}
       ${c.multi ? '<small class="solver">👥 Piatto a tre</small>' : ''}
+      ${c.debole ? `<small class="solver">🎯 Punto debole: ${c.debole}</small>` : ''}
     </div>
     ${r ? rispostaHtml(c, r) : c.inAttesa ? attesaHtml(c.azioni) : `<div class="azioni">${c.azioni.map((a) => `<button class="azione az-${a.id}" data-a="scegli" data-id="${a.id}">${a.etichetta}</button>`).join('')}</div>`}
-    <div class="sessione">Sessione: ${S.sessione.n} decisioni · precisione ${sess}</div>
+    ${barraSessione()}
   </main>`;
+}
+
+// blocco da 20 in corso: "7/20" con la precisione
+function barraSessione() {
+  const s = P.statoSessione();
+  const prec = s.precisione == null ? '–' : `${Math.round(s.precisione * 100)}%`;
+  return `<div class="sessione"><div class="sess-testo"><span>Blocco <b>${s.n}/${s.su}</b></span><span>precisione ${prec}</span></div><div class="sess-barra"><i style="width:${(s.n / s.su) * 100}%"></i></div></div>`;
+}
+
+// riga sotto il voto: perdita in bb, ELO, badge provvisorio
+function premiHtml(r) {
+  const elo = `ELO ${r.deltaElo >= 0 ? '+' : '−'}${Math.abs(r.deltaElo)}`;
+  return `<span class="premi">${rigaPerdita(r.perditaBb, r.perditaStimata)}<span>+${r.xp} XP</span><span class="${r.deltaElo > 0 ? 'pg-su' : r.deltaElo < 0 ? 'pg-giu' : ''}">${elo}</span>${r.provvisorio ? '<span class="pg-provv">provvisorio</span>' : ''}</span>`;
 }
 
 function attesaHtml(azioni) {
@@ -321,7 +454,7 @@ function rispostaHtml(c, r) {
   return `<div class="risposta es-${es.colore}">
     <div class="esito-riga">
       <span class="esito">${es.nome}</span>
-      <span class="premi">+${r.xp} XP · ELO ${r.deltaElo >= 0 ? '+' : ''}${r.deltaElo}</span>
+      ${premiHtml(r)}
     </div>
     ${r.esito !== 'perfetto' ? `<p class="meglio">Il GTO preferisce: <b>${nomeMigliore}</b></p>` : ''}
     ${barreFreq(c.azioni, c.freq, r.scelta)}
@@ -342,12 +475,14 @@ function scegli(id) {
     difficolta: P.difficolta(c.freq, c.difficoltaExtra || 0),
     descrizione: `${c.carte.map((x) => x).join('')} ${c.board?.length ? testoBoard(c.board) + ' · ' : ''}${c.descrizione}`,
     ripasso: S.ripasso ? null : c.ripasso,
+    pot: c.pot,
+    strada: c.strada,
+    numeroGiocatori: c.numeroGiocatori,
   };
+  if (c.daSolver && c.ev) voce.ev = c.ev;
   const r = P.registra(voce);
   r.scelta = id;
   S.risposta = r;
-  S.sessione.n++;
-  S.sessione.punti += r.punteggio;
   if (S.ripasso && (r.esito === 'perfetto' || r.esito === 'corretto')) P.togliErrore(S.indiceRipasso);
   feedback(r);
   disegna();
@@ -362,30 +497,79 @@ function mostraRisposta() {
 function feedback(r) {
   if (r.esito === 'perfetto' || r.esito === 'corretto') suono(r.esito === 'perfetto' ? 'giusto' : 'mix');
   else { suono('sbagliato'); vibra(r.esito === 'errore' ? 120 : 40); }
-  const voci = [];
-  if (r.salitoDiLivello) {
-    setTimeout(() => suono('livello'), 250);
-    voci.push({ titolo: `Livello ${r.salitoDiLivello}!`, testo: `Ora sei: <b>${P.titoloDi(r.salitoDiLivello)}</b>` });
-  }
-  if (r.obiettivoAppenaRaggiunto) voci.push({ titolo: 'Obiettivo di oggi!', testo: `${P.OBIETTIVO_GIORNO} decisioni fatte: +50 XP bonus.` });
-  else if (r.serie && r.serie % 10 === 0) voci.push({ titolo: `Serie di ${r.serie}!`, testo: 'Le serie danno XP in più (fino a +50%).' });
-  avvisaTraguardi(r.traguardi, voci);
+  accodaPopup(r);
 }
 
-function avvisaTraguardi(traguardi, voci = []) {
-  for (const t of traguardi || []) {
+// Coda dei popup dopo una risposta, in quest'ordine: cambio di fascia → voto del blocco da 20 →
+// oggetti sbloccati → missioni completate (leggero, si chiude da solo) → livello, obiettivo e traguardi.
+function accodaPopup(r) {
+  const coda = [];
+  if (r.cambioFascia && nuovoCambioFascia(r)) coda.push({ tipo: 'promo', fasciaPrima: r.fasciaPrima, fasciaDopo: r.fasciaDopo, direzione: r.cambioFascia });
+  if (r.sessione) coda.push({ tipo: 'sessione', riepilogo: r.sessione });
+  if (r.sblocchi?.length) coda.push({ tipo: 'sblocco', elenco: r.sblocchi });
+  if (r.missioni?.length) coda.push({ tipo: 'missioni', elenco: r.missioni });
+  const voci = [];
+  if (r.salitoDiLivello) {
+    voci.push({ titolo: `Livello ${r.salitoDiLivello}!`, testo: `Ora sei: <b>${P.titoloDi(r.salitoDiLivello)}</b>` });
+  }
+  if (r.obiettivoAppenaRaggiunto) voci.push({ titolo: 'Obiettivo di oggi!', testo: `${P.OBIETTIVO_GIORNO} decisioni fatte: +${P.XP_OBIETTIVO_GIORNO} XP bonus.` });
+  else if (r.serie && r.serie % 10 === 0) voci.push({ titolo: `Serie di ${r.serie}!`, testo: 'Le serie danno XP in più (fino a +50%).' });
+  for (const t of r.traguardi || []) {
     voci.push({ titolo: `${t.icona} ${t.nome}`, testo: `Traguardo ${t.livello} sbloccato: ${t.descrizione}<br><b>+${P.XP_TRAGUARDO[t.livello]} XP</b>` });
   }
-  if (!voci.length) return;
-  if (voci.some((v) => v.titolo.startsWith('Livello')) || traguardi?.length) setTimeout(() => suono('livello'), 250);
-  S.popup = { titolo: voci[0].titolo, testo: voci.map((v, i) => (i ? `<h4>${v.titolo}</h4>` : '') + `<p>${v.testo}</p>`).join('') };
+  if (voci.length) coda.push({ tipo: 'testo', titolo: voci[0].titolo, testo: voci.map((v, i) => (i ? `<h4>${v.titolo}</h4>` : '') + `<p>${v.testo}</p>`).join('') });
+  if (!coda.length) return;
+  if (r.salitoDiLivello || r.traguardi?.length || r.cambioFascia === 'su' || r.sblocchi?.length) setTimeout(() => suono('livello'), 250);
+  S.coda.push(...coda);
+  if (!S.popup) S.popup = S.coda.shift();
+}
+
+// Vicino al confine di una fascia l'ELO può salire e scendere più volte di fila: ogni salita o
+// discesa verso una certa fascia si festeggia (o si segnala) una volta sola per apertura dell'app.
+const cambiFasciaVisti = new Set();
+function nuovoCambioFascia(r) {
+  const chiave = `${P.profiloAttivo()?.id}:${r.modo || ''}:${r.cambioFascia}:${r.fasciaDopo?.id}`;
+  if (cambiFasciaVisti.has(chiave)) return false;
+  cambiFasciaVisti.add(chiave);
+  return true;
+}
+
+function prossimoPopup() {
+  S.popup = S.coda.shift() || null;
+}
+
+// le missioni completate sono un avviso leggero: sparisce da solo dopo un po'
+function chiudiDaSolo(p) {
+  if (p.timer) return;
+  p.timer = setTimeout(() => {
+    if (S.popup !== p) return;
+    prossimoPopup();
+    disegna();
+  }, 2600);
 }
 
 function popupHtml() {
-  return `<div class="velo" data-a="chiudi-popup"><div class="popup"><h3>${S.popup.titolo}</h3>${S.popup.testo}<button class="grande" data-a="chiudi-popup">Ok</button></div></div>`;
+  const p = S.popup;
+  if (p.tipo === 'promo') return schermataPromozione(p);
+  if (p.tipo === 'sessione') return riepilogoSessione(p.riepilogo);
+  if (p.tipo === 'sblocco') return avvisoSblocco(p.elenco);
+  if (p.tipo === 'missioni') {
+    return `<div class="velo velo-leggero" data-a="chiudi-popup"><div class="popup toast-missioni" data-a="chiudi-popup">
+      <h3>${p.elenco.length > 1 ? 'Missioni completate!' : 'Missione completata!'}</h3>
+      ${p.elenco.map((m) => `<p data-a="chiudi-popup">✓ ${m.titolo} <b class="pg-oro">+${m.xp} XP</b></p>`).join('')}
+    </div></div>`;
+  }
+  return `<div class="velo" data-a="chiudi-popup"><div class="popup"><h3>${p.titolo}</h3>${p.testo}<button class="grande" data-a="chiudi-popup">Ok</button></div></div>`;
+}
+
+// avviso semplice, in fondo alla coda se ci sono già altri popup
+function mostraAvviso(titolo, testo) {
+  const p = { tipo: 'testo', titolo, testo };
+  if (S.popup) S.coda.push(p); else S.popup = p;
 }
 
 const PESI_CASUALE = { preflop: 0.45, postflop: 0.35, mano: 0.2 };
+const QUOTA_DEBOLI = 0.3;
 
 function prossimoCasuale() {
   const f = S.filtri.casuale;
@@ -397,6 +581,22 @@ function prossimoCasuale() {
   for (const m of scelti) { r -= PESI_CASUALE[m]; if (r <= 0) { modo = m; break; } }
   S.risposta = null;
   S.mostraGriglia = false;
+  // una volta su tre (circa) uno spot di un punto debole, se ce ne sono fra le modalità scelte
+  const deboli = P.puntiDeboli(3).filter((g) => gruppoInCasuale(g.id, modi.length ? f : { preflop: 'si', postflop: 'si', mano: 'si' }));
+  if (deboli.length && Math.random() < QUOTA_DEBOLI) {
+    const g = caso(deboli);
+    if (GRUPPI_MANO.includes(g.id)) return iniziaMano();
+    let c = null;
+    try { c = spotDiGruppo(g.id); } catch (e) { c = null; }
+    if (c) {
+      c.debole = g.nome;
+      S.corrente = c;
+      S.schermata = 'allena';
+      disegna();
+      window.scrollTo(0, 0);
+      return;
+    }
+  }
   if (modo === 'mano') return iniziaMano();
   S.corrente = nuovoSpot(modo);
   S.schermata = 'allena';
@@ -455,6 +655,7 @@ function preparaPasso(p) {
       if (res) {
         p.freqGTO = res.freq;
         p.spiegazione = spiegaSoluzione(res, etichette);
+        p.ev = evDelle(res.ev, p.azioni);
         p.daSolver = true;
       }
       if (S.passoMano === p && !S.risposta && S.schermata === 'mano') disegna();
@@ -491,12 +692,13 @@ function manoSchermata() {
       ${p.daSolver ? '<small class="solver">⚡ Risolto dal solver</small>' : ''}
     </div>
     ${r ? `<div class="risposta es-${P.ESITI[r.esito].colore}">
-        <div class="esito-riga"><span class="esito">${P.ESITI[r.esito].nome}</span><span class="premi">+${r.xp} XP · ELO ${r.deltaElo >= 0 ? '+' : ''}${r.deltaElo}</span></div>
+        <div class="esito-riga"><span class="esito">${P.ESITI[r.esito].nome}</span>${premiHtml(r)}</div>
         ${barreFreq(azioni, p.freqGTO, r.scelta)}
         ${p.spiegazione ? `<p class="spiega">${p.spiegazione}</p>` : ''}
         <button class="grande" data-a="continua-mano">Continua</button>
       </div>`
       : p.inAttesa ? attesaHtml(azioni) : `<div class="azioni">${azioni.map((a) => `<button class="azione az-${a.id}" data-a="scegli-mano" data-id="${a.id}">${a.etichetta}</button>`).join('')}</div>`}
+    ${barraSessione()}
   </main>`;
 }
 
@@ -513,12 +715,14 @@ function scegliMano2(id) {
     scelta: id,
     difficolta: P.difficolta(p.freqGTO, p.fase === 'preflop' ? 0 : 120),
     descrizione: `Mano completa, ${nomeFase(p.fase)}`,
+    pot: p.pot,
+    strada: p.fase,
+    numeroGiocatori: p.numeroGiocatori || 2,
+    ...(p.daSolver && p.ev ? { ev: p.ev } : {}),
   });
   r.scelta = id;
   S.risposta = r;
   S.sceltaMano = id;
-  S.sessione.n++;
-  S.sessione.punti += r.punteggio;
   const et = (k) => p.azioni.find((a) => a.id === k)?.etichetta || k;
   S.decisioniMano.push({ fase: p.fase, scelta: id, etichettaScelta: et(id), migliore: r.migliore, etichettaMigliore: et(r.migliore), freqScelta: r.fScelta, freqMigliore: r.fMax, freqGTO: { ...p.freqGTO } });
   feedback(r);
@@ -545,7 +749,7 @@ function chiudiMano() {
   if (decisioni.length) {
     const fine = P.registraManoFinita(rie.risultatoHero || 0, aderenza);
     S.premioMano = fine.bonus;
-    avvisaTraguardi(fine.traguardi);
+    accodaPopup(fine);
   }
 }
 
@@ -613,7 +817,13 @@ function statistiche() {
   const tot = d.partite.preflop + d.partite.postflop + d.partite.mano;
   return `${barraSu('Statistiche')}
   <main class="stat">
-    <div class="elo-modi">${Object.entries(P.MODI).map(([k, n]) => `<div><small>${n}</small><b>${d.elo[k]}</b><small>${P.gradoElo(d.elo[k])} · ${d.partite[k]}</small></div>`).join('')}</div>
+    <div class="elo-modi">${Object.entries(P.MODI).map(([k, n]) => `<div><small>${n}</small><b>${d.elo[k]}</b>${badgeFascia(P.fasciaDi(d.elo[k]), { piccolo: true, provvisorio: d.partite[k] < P.DECISIONI_PROVVISORIO })}<small>${d.partite[k]} decisioni</small></div>`).join('')}</div>
+    <h3>ELO negli ultimi 30 giorni</h3>
+    ${selettoreGrafico(S.modoGrafico)}
+    ${graficoElo(P.storicoElo(S.modoGrafico, 30), { fasce: P.FASCE })}
+    <h3>Situazioni</h3>
+    ${fortiDeboli()}
+    ${mappaSituazioni(P.mappaSituazioni())}
     <h3>Ultimi 7 giorni</h3>
     <div class="colonne">${giorni.map((g) => `<div class="col"><div class="col-b" style="height:${(g.decisioni / maxG) * 100}%"></div><small>${g.giorno.slice(8)}</small><small>${g.precisione == null ? '' : Math.round(g.precisione * 100) + '%'}</small></div>`).join('')}</div>
     <h3>Dove sbagli di più</h3>
@@ -622,6 +832,15 @@ function statistiche() {
     <p>${d.mani.giocate} mani · ${d.mani.bb >= 0 ? '+' : ''}${fmtBB(d.mani.bb)} · aderenza media ${d.mani.giocate ? Math.round((d.mani.aderenzaTot / d.mani.giocate) * 100) : 0}%</p>
     <p class="aiuto">${tot} decisioni in tutto · ${d.xp} XP · serie migliore ${d.serieMigliore}</p>
   </main>`;
+}
+
+function fortiDeboli() {
+  // stessa regola della mappa: i primi 3 sono forti, i deboli si cercano fra gli altri
+  const forti = P.puntiForti(3);
+  const deboli = P.puntiDeboli(3).filter((x) => !forti.some((f) => f.id === x.id)).slice(0, 2);
+  if (!forti.length) return '<p class="aiuto">Servono almeno 10 decisioni in una situazione per capire se è un punto forte o debole.</p>';
+  return `<p class="aiuto">${forti.length ? `💪 Punti forti: <b>${forti.map((x) => x.nome).join(', ')}</b>.` : ''}
+    ${deboli.length ? ` 🎯 Da allenare: <b>${deboli.map((x) => x.nome).join(', ')}</b> (tocca Allena per uno spot mirato).` : ''}</p>`;
 }
 
 function nomeCategoria(k) {
@@ -640,7 +859,11 @@ function impostazioni() {
     <label class="interr"><input type="checkbox" data-a="imp" data-k="vibrazione" ${P.impostazione('vibrazione') ? 'checked' : ''}> Vibrazione sugli errori</label>
     <h3>Come funziona il punteggio</h3>
     <p class="aiuto"><b>Perfetto</b>: hai scelto l'azione che il GTO fa più spesso. <b>Corretto</b>: un'azione che il GTO fa spesso (mix). <b>Impreciso</b>: la fa raramente. <b>Errore</b>: quasi mai.<br>
-    L'<b>ELO</b> parte da 1000 per ogni modalità: sale se indovini gli spot difficili (mani al bordo del range, spot dove sbagliare è facile, turn e river) e scende se sbagli quelli facili. Le mani miste perdonano: un'azione giocata spesso dal GTO conta come corretta, anche se non è la sua preferita. Per riferimento, chi clicca a caso finisce intorno a 750-800, chi gioca sempre l'azione preferita dal GTO supera 1500. Gli <b>XP</b> non scendono mai: crescono con le decisioni, di più se sono difficili e se sei in serie.</p>
+    L'<b>ELO</b> parte da 1000 per ogni modalità: sale se indovini gli spot difficili (mani al bordo del range, spot dove sbagliare è facile, turn e river) e scende se sbagli quelli facili. Le mani miste perdonano: un'azione giocata spesso dal GTO conta come corretta, anche se non è la sua preferita. Ogni risposta mostra anche quanti <b>bb</b> hai lasciato rispetto alla scelta migliore (esatti quando risponde il solver, stimati con ≈ negli altri casi).<br>
+    L'ELO si legge in <b>fasce</b>: Bronzo, Argento, Oro, Platino, Diamante e Maestro, ognuna con tre gradini (III è il più alto), e il Solver in cima. Per riferimento, chi clicca a caso resta in Bronzo (~770), chi gioca come un buon regular arriva in Platino o Diamante, chi sceglie sempre l'azione preferita dal GTO arriva in Maestro. Nelle prime 30 decisioni di una modalità la fascia è <b>provvisoria</b>: l'ELO si muove di più.<br>
+    Gli <b>XP</b> non scendono mai: crescono con le decisioni, di più se sono difficili e se sei in serie, più i bonus di missioni, obiettivo del giorno e blocchi da 20 (voto da D a S).</p>
+    <h3>Aspetto</h3>
+    <button class="sottile" data-a="vai" data-s="personalizza">🎨 Personalizza tavolo, carte e avatar</button>
     <h3>Dati</h3>
     <button class="sottile" data-a="vai" data-s="profilo">Profili e backup</button><br>
     <button class="sottile pericolo" data-a="azzera">Azzera i progressi di questo profilo</button>
@@ -661,10 +884,12 @@ const SCHERMATE = {
   traguardi: traguardiSchermata,
   profilo: profiloSchermata,
   benvenuto,
+  missioni: missioniSchermata,
+  personalizza,
 };
 
 function avatarScelta(attuale) {
-  return `<div class="avatar-griglia">${P.AVATAR.map((a) => `<button class="avatar-op${a === attuale ? ' on' : ''}" data-a="avatar" data-v="${a}">${a}</button>`).join('')}</div>`;
+  return `<div class="avatar-griglia">${P.avatarDisponibili().map((a) => `<button class="avatar-op${a === attuale ? ' on' : ''}" data-a="avatar" data-v="${a}">${a}</button>`).join('')}</div>`;
 }
 
 function benvenuto() {
@@ -692,6 +917,7 @@ function profiloSchermata() {
       <input class="campo" id="nome-profilo" maxlength="24" value="${S.nomeBozza ?? prof.nome}"></div>
     ${avatarScelta(S.avatarScelto || prof.avatar)}
     <button class="grande" data-a="salva-profilo">Salva nome e avatar</button>
+    <button class="riquadro largo" data-a="vai" data-s="personalizza">🎨 Personalizza: tavolo, dorso, cornice</button>
 
     <h3>Backup dei progressi</h3>
     <p class="aiuto">I progressi si salvano da soli su questo dispositivo. Per non perderli (cambio telefono, pulizia del browser) o per portarli dal PC al telefono, salva un file di backup e caricalo dall'altra parte. Ultimo backup: <b>${fmtData(prof.ultimoBackup)}</b>.</p>
@@ -706,7 +932,7 @@ function profiloSchermata() {
     <ul class="profili">${elenco.map((p) => {
       const r = P.riassuntoProfilo(P.datiDi(p.id));
       return `<li class="${p.id === prof.id ? 'attivo' : ''}">
-        <span class="avatar">${p.avatar}</span>
+        <span class="avatar ${p.id === prof.id ? classeCornice(P.tema().cornice) : ''}">${p.avatar}</span>
         <span class="pr-testo"><b>${p.nome}</b><small>Livello ${r.livello} · ${r.decisioni} decisioni</small></span>
         ${p.id === prof.id ? '<small>in uso</small>' : `<button class="chip" data-a="usa-profilo" data-id="${p.id}">Usa</button>`}
         ${elenco.length > 1 ? `<button class="chip pericolo" data-a="elimina-profilo" data-id="${p.id}" aria-label="Elimina">✕</button>` : ''}
@@ -759,7 +985,7 @@ function importa() {
 }
 
 function avviso(titolo, testo) {
-  S.popup = { titolo, testo: `<p>${testo}</p>` };
+  mostraAvviso(titolo, `<p>${testo}</p>`);
   disegna();
 }
 
@@ -784,13 +1010,52 @@ function traguardiSchermata() {
   </main>`;
 }
 
+// Allena un gruppo di situazioni (dalla mappa in Statistiche). Le mani complete non si possono
+// fermare su una strada precisa: si gioca la mano intera. "Altre situazioni" → casuale.
+function allenaGruppo(id) {
+  S.ripasso = false;
+  S.popup = null;
+  S.coda = [];
+  if (GRUPPI_MANO.includes(id)) {
+    S.gruppo = null;
+    S.casuale = false;
+    return iniziaMano();
+  }
+  let c = null;
+  try { c = spotDiGruppo(id); } catch (e) { c = null; }
+  if (!c) {
+    S.gruppo = null;
+    S.casuale = true;
+    return prossimoCasuale();
+  }
+  S.gruppo = id;
+  S.casuale = false;
+  S.corrente = c;
+  return vai('allena');
+}
+
 // ------------------------------------------------------------------ eventi
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-a]');
   if (!el || el.disabled) return;
   const a = el.dataset.a;
-  if (a === 'chiudi-popup') { if (e.target === el) { S.popup = null; disegna(); } return; }
-  if (a === 'home') return vai('home', { ripasso: false, casuale: false });
+  if (a === 'chiudi-popup') {
+    // sul velo solo se il tocco è fuori dal riquadro; i bottoni e l'avviso leggero sempre
+    if (e.target === el || el.tagName === 'BUTTON' || el.closest('.velo-leggero')) { prossimoPopup(); disegna(); }
+    return;
+  }
+  if (a === 'vedi-sblocchi') { prossimoPopup(); return vai('personalizza'); }
+  if (a === 'grafico-modo') { S.modoGrafico = el.dataset.v; return disegna(); }
+  if (a === 'scegli-tema') {
+    const tipo = el.dataset.t, id = el.dataset.v;
+    if (tipo === 'avatar') {
+      const s = SBLOCCHI.find((x) => x.tipo === 'avatar' && x.id === id);
+      if (s && s.livello <= P.livello().n) P.modificaProfilo({ avatar: s.anteprima });
+    } else P.scegliTema(tipo, id);
+    return disegna();
+  }
+  if (a === 'allena-gruppo') return allenaGruppo(el.dataset.v);
+  if (a === 'home') return vai('home', { ripasso: false, casuale: false, gruppo: null });
   if (a === 'vai') return vai(el.dataset.s);
   if (a === 'filtro') {
     const [g, k] = el.dataset.g.split('.');
@@ -801,13 +1066,12 @@ app.addEventListener('click', (e) => {
   if (a === 'inizia') {
     const m = el.dataset.m;
     S.ripasso = false;
+    S.gruppo = null;
     if (m === 'casuale') {
       S.casuale = true;
-      S.sessione = { n: 0, punti: 0 };
       return prossimoCasuale();
     }
     S.casuale = false;
-    S.sessione = { n: 0, punti: 0 };
     if (m === 'mano') return iniziaMano();
     S.corrente = nuovoSpot(m);
     return vai('allena');
@@ -815,7 +1079,7 @@ app.addEventListener('click', (e) => {
   if (a === 'scegli') return scegli(el.dataset.id);
   if (a === 'avanti') return avanti();
   if (a === 'griglia') { S.mostraGriglia = !S.mostraGriglia; return disegna(); }
-  if (a === 'ripassa') { S.ripasso = true; S.sessione = { n: 0, punti: 0 }; return prossimoRipasso(); }
+  if (a === 'ripassa') { S.ripasso = true; S.gruppo = null; S.casuale = false; return prossimoRipasso(); }
   if (a === 'scegli-mano') return scegliMano2(el.dataset.id);
   if (a === 'continua-mano') return continuaMano();
   if (a === 'avatar') {

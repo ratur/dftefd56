@@ -40,7 +40,7 @@ const RE_COMBO = /^[2-9TJQKA][shdc][2-9TJQKA][shdc]$/;
 
 // Restituisce { n, carte: [[c1,c2]], c1: Uint8Array, c2: Uint8Array, peso: Float64Array }
 // con c1 < c2 (codici 0..51). Le combo bloccate dal board vengono tolte.
-function espandiRange(range, board, boardCod, assicura) {
+export function espandiRange(range, board, boardCod, assicura) {
   const indice = new Map();
   const carte = [], k1 = [], k2 = [], pesi = [];
   const bloccate = new Set(boardCod);

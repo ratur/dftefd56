@@ -335,3 +335,53 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .profili li.attivo { border-color: var(--oro); }
 .pr-testo { flex: 1; display: flex; flex-direction: column; }
 .chip.pericolo { color: var(--ko); }
+
+/* ---------------------------------------------------------------- progressione collegata (fasce, missioni, blocchi) */
+.fascia-home { display: block; margin-top: 10px; cursor: pointer; }
+.fascia-home:active { transform: scale(.99); }
+.modo-elo .pg-fascia-mini { margin-top: 3px; font-size: 11px; }
+.elo-modi .pg-fascia-mini { margin: 3px 0 2px; font-size: 11px; }
+
+.missioni-mini {
+  margin-top: 10px; background: var(--pannello); border: 1px solid var(--linea); border-radius: 14px;
+  padding: 10px 12px; cursor: pointer;
+}
+.missioni-mini:active { border-color: var(--oro); }
+.mm-testa { display: flex; justify-content: space-between; align-items: baseline; }
+.mm-testa b { font-size: 14.5px; }
+.mm-testa small { font-size: 12px; color: var(--oro); }
+.missioni-mini ul { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 5px; }
+.missioni-mini li { display: grid; grid-template-columns: 1fr 70px 40px; align-items: center; gap: 8px; font-size: 13px; }
+.missioni-mini li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.missioni-mini li i { height: 6px; background: #0c1410; border-radius: 4px; overflow: hidden; }
+.missioni-mini li i b { display: block; height: 100%; background: var(--oro); border-radius: 4px; }
+.missioni-mini li small { text-align: right; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.missioni-mini li.fatta span { color: var(--ok); }
+.missioni-mini li.fatta i b { background: var(--ok); }
+
+.prossimo-sblocco {
+  width: 100%; margin-top: 12px; padding: 10px 12px; border-radius: 12px; text-align: left; font-size: 13.5px;
+  background: linear-gradient(135deg, #2a2412, var(--pannello)); border: 1px solid #e6b84f55;
+}
+.prossimo-sblocco b { color: var(--oro); }
+.prossimo-sblocco small { font-size: 11.5px; }
+
+.esito-riga { flex-wrap: wrap; gap: 4px 10px; }
+.premi { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 8px; }
+.premi .pg-provv { font-weight: 500; }
+
+.sessione { text-align: left; }
+.sess-testo { display: flex; justify-content: space-between; }
+.sess-testo b { color: var(--testo); }
+.sess-barra { height: 5px; margin-top: 4px; background: #0c1410; border-radius: 4px; overflow: hidden; }
+.sess-barra i { display: block; height: 100%; background: var(--oro); border-radius: 4px; transition: width .3s; }
+
+.velo-leggero { background: rgba(0, 0, 0, .25); align-items: end; padding-bottom: calc(90px + var(--sicuro-giu)); z-index: 25; }
+.toast-missioni { padding: 12px 16px; border-color: var(--ok); animation: sale .25s ease-out; cursor: pointer; }
+.toast-missioni h3 { font-size: 18px; color: var(--ok); }
+.toast-missioni p { font-size: 14px; }
+
+.riquadro.largo { width: 100%; margin-top: 10px; }
+.personalizza .anteprima-tema { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 6px 0 4px; }
+.personalizza .anteprima-tema .avatar { width: 46px; height: 46px; font-size: 28px; }
+.personalizza .mini-feltro { position: relative; inset: auto; width: 120px; height: 64px; border-radius: 50% / 46%; flex: none; }

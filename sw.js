@@ -4,12 +4,14 @@
 //
 // Quando aggiungi o togli file all'app, aggiorna FILE e alza VERSIONE.
 
-const VERSIONE = 'gto-v3';
+const VERSIONE = 'gto-v5';
 
 const FILE = [
   './',
   './index.html',
   './style.css',
+  './temi.css',
+  './progressione.css',
   './manifest.webmanifest',
   './icone/icona-192.png',
   './icone/icona-512.png',
@@ -32,8 +34,13 @@ const FILE = [
   './src/allenamento/spiegazioni.js',
   './src/allenamento/solver.js',
   './src/traguardi.js',
+  './src/missioni.js',
+  './src/sessioni.js',
+  './src/sblocchi.js',
+  './src/ui/progressione.js',
   './src/solver/river.js',
   './src/solver/worker.js',
+  './src/solver/strade.js',
 ];
 
 // Installazione tollerante: un file per volta, quelli che mancano si saltano.

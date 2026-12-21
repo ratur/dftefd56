@@ -1,6 +1,6 @@
 // Test di spiegazioni preflop e traguardi: node test/extra.test.mjs
 import { spiegaPreflop, classificaPreflop } from '../src/allenamento/spiegazioni.js';
-import { TRAGUARDI, nuoviTraguardi, livelloDaXp, xpPerLivello } from '../src/traguardi.js';
+import { TRAGUARDI, nuoviTraguardi, livelloDaXp, xpPerLivello, migraTraguardi } from '../src/traguardi.js';
 import { spotValidi, strategia } from '../src/motore/range.js';
 import { TUTTE_LE_MANI } from '../src/motore/carte.js';
 
@@ -171,12 +171,12 @@ sezione('Traguardi: stati finti');
   s.partite = { preflop: 700, postflop: 250, mano: 60 }; // 1010
   s.serieMigliore = 27;
   s.elo = { preflop: 1450, postflop: 1210, mano: 1100 };
-  s.xp = 8000; // livello 15 (servono 7958 XP)
+  s.xp = 11500; // livello 15 (con la curva nuova servono 11470 XP)
   const n = idDi(nuoviTraguardi(s));
-  for (const id of ['decisioni-1', 'decisioni-100', 'decisioni-1000', 'serie-10', 'serie-25', 'elo-preflop-1200', 'elo-preflop-1400', 'elo-postflop-1200', 'livello-5', 'livello-15']) {
+  for (const id of ['decisioni-1', 'decisioni-100', 'decisioni-1000', 'serie-10', 'serie-25', 'elo-preflop-oro', 'elo-preflop-platino', 'elo-preflop-diamante', 'elo-postflop-oro', 'elo-mano-oro', 'livello-5', 'livello-15']) {
     verifica(n.includes(id), 'sblocca ' + id);
   }
-  for (const id of ['decisioni-5000', 'serie-50', 'elo-preflop-1600', 'elo-mano-1200', 'livello-30', 'muro-bb']) {
+  for (const id of ['decisioni-5000', 'serie-50', 'elo-preflop-maestro', 'elo-postflop-platino', 'elo-mano-maestro', 'livello-30', 'muro-bb']) {
     verifica(!n.includes(id), 'non sblocca ' + id);
   }
   progressiFiniti(s, 'medio');
@@ -230,8 +230,17 @@ sezione('Traguardi: stati finti');
   // stato estremo / rovinato
   const s = { xp: 1e7, elo: { preflop: 2500, postflop: NaN }, partite: { preflop: 'x' }, mani: { giocate: 1e4, bb: -500, aderenzaTot: 9000 }, categorie: { 'pre:rfi:UTG': null }, giorni: { 'boh': {} }, storico: [null] };
   const n = idDi(nuoviTraguardi(s));
-  verifica(n.includes('livello-30') && n.includes('elo-preflop-1800') && !n.includes('bb-100'), 'stato estremo gestito');
+  verifica(n.includes('livello-30') && n.includes('elo-preflop-maestro') && !n.includes('bb-100'), 'stato estremo gestito');
   progressiFiniti(s, 'estremo');
+}
+
+sezione('Traguardi: migrazione delle soglie ELO vecchie');
+{
+  const m = migraTraguardi({ 'elo-preflop-1200': 5, 'elo-preflop-1800': 6, 'elo-mano-1600': 7, 'decisioni-1': 1, 'elo-postflop-oro': 9, 'elo-postflop-1200': 8 });
+  verifica(m['elo-preflop-oro'] === 5 && m['elo-preflop-maestro'] === 6 && m['elo-mano-maestro'] === 7, 'id vecchi → fasce');
+  verifica(m['decisioni-1'] === 1 && m['elo-postflop-oro'] === 9, 'gli altri restano (e non si sovrascrive)');
+  verifica(!Object.keys(m).some((k) => /^elo-\w+-\d+$/.test(k)), 'nessun id vecchio rimasto');
+  verifica(Object.keys(m).every((k) => TRAGUARDI.some((t) => t.id === k)), 'tutti gli id esistono');
 }
 
 console.log('\n== Elenco traguardi');
