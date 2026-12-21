@@ -1,0 +1,146 @@
+// Pezzi di interfaccia: carte, tavolo, griglia dei range, barre delle frequenze.
+import { POSIZIONI } from '../motore/range.js';
+import { GRIGLIA } from '../motore/carte.js';
+
+const SIMBOLI = { s: '♠', h: '♥', d: '♦', c: '♣' };
+
+export function nomeRango(r) {
+  return r === 'T' ? '10' : r;
+}
+
+export function testoCarta(c) {
+  return nomeRango(c[0]) + SIMBOLI[c[1]];
+}
+
+export function testoBoard(board) {
+  return board.map(testoCarta).join(' ');
+}
+
+export function carta(c, classe = '') {
+  if (!c) return `<div class="carta coperta ${classe}"></div>`;
+  return `<div class="carta seme-${c[1]} ${classe}"><span class="r">${nomeRango(c[0])}</span><span class="s">${SIMBOLI[c[1]]}</span></div>`;
+}
+
+export function fmtBB(x) {
+  if (x == null) return '';
+  const v = Math.round(x * 10) / 10;
+  return `${v}bb`;
+}
+
+// --- Tavolo ----------------------------------------------------------------
+// posti: [{ pos, stato: 'attivo'|'fold'|'hero', puntata, stack, carte (null = coperte), nota }]
+export function tavolo({ posti, heroPos, board = [], pot = 0, mieCarte = [] }) {
+  const iHero = POSIZIONI.indexOf(heroPos);
+  const slot = (pos) => (POSIZIONI.indexOf(pos) - iHero + 6) % 6;
+  const sedie = posti.map((p) => {
+    const s = slot(p.pos);
+    const eHero = p.pos === heroPos;
+    const carteHtml = eHero ? '' : p.stato === 'fold' ? '' : p.carte
+      ? `<div class="mini-carte">${p.carte.map((c) => carta(c, 'mini')).join('')}</div>`
+      : `<div class="mini-carte">${carta(null, 'mini')}${carta(null, 'mini')}</div>`;
+    return `<div class="posto slot-${s} ${p.stato}${eHero ? ' hero' : ''}">
+      ${carteHtml}
+      <div class="targhetta">
+        <b>${p.pos}</b>${p.pos === 'BTN' ? '<i class="bottone">D</i>' : ''}
+        <small>${p.stato === 'fold' ? 'fold' : p.stack != null ? fmtBB(p.stack) : ''}</small>
+      </div>
+      ${p.nota ? `<div class="nota-posto">${p.nota}</div>` : ''}
+      ${p.puntata ? `<div class="fiches slot-f-${s}"><span class="fiche"></span>${fmtBB(p.puntata)}</div>` : ''}
+    </div>`;
+  }).join('');
+  const boardHtml = [0, 1, 2, 3, 4].map((i) => board[i] ? carta(board[i], 'board') : `<div class="carta vuota board"></div>`).join('');
+  return `<div class="tavolo">
+    <div class="feltro">
+      <div class="centro">
+        <div class="board-riga">${board.length ? boardHtml : ''}</div>
+        <div class="piatto">Piatto <b>${fmtBB(pot)}</b></div>
+      </div>
+    </div>
+    ${sedie}
+    <div class="mie-carte">${mieCarte.map((c) => carta(c, 'grande')).join('')}</div>
+  </div>`;
+}
+
+// posti per uno spot preflop, con le puntate già fatte
+export function postiPreflop(spot) {
+  const { tipo, hero, villain } = spot;
+  const iH = POSIZIONI.indexOf(hero);
+  const iV = villain ? POSIZIONI.indexOf(villain) : -1;
+  const puntate = { SB: 0.5, BB: 1 };
+  const note = {};
+  const attivi = new Set([hero]);
+  const ip = (a, b) => {
+    // a in posizione su b postflop? (i bui giocano per primi)
+    const ordine = ['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN'];
+    return ordine.indexOf(a) > ordine.indexOf(b);
+  };
+  const open = (pos) => (pos === 'SB' ? 3 : 2.5);
+  const tre = (chi, contro) => (chi === 'BB' && contro === 'SB' ? 9 : ip(chi, contro) ? 7.5 : 10);
+  const quattro = (chi, contro) => (ip(chi, contro) ? 22 : 24);
+  if (tipo === 'vsOpen') {
+    attivi.add(villain);
+    puntate[villain] = open(villain);
+    note[villain] = 'apre';
+  } else if (tipo === 'vs3bet') {
+    attivi.add(villain);
+    puntate[hero] = open(hero);
+    puntate[villain] = tre(villain, hero);
+    note[villain] = '3bet';
+  } else if (tipo === 'vs4bet') {
+    attivi.add(villain);
+    puntate[hero] = tre(hero, villain);
+    puntate[villain] = quattro(villain, hero);
+    note[villain] = '4bet';
+  }
+  // rfi e vsOpen: chi parla prima di hero ha foldato, gli altri devono ancora parlare.
+  // vs3bet e vs4bet: l'azione è tornata a hero, quindi tutti gli altri hanno foldato.
+  const posti = POSIZIONI.map((pos, i) => {
+    let stato = 'attivo';
+    if (!attivi.has(pos)) {
+      const haFoldato = tipo === 'rfi' || tipo === 'vsOpen' ? i < iH : true;
+      stato = haFoldato ? 'fold' : 'attivo';
+    }
+    if (pos === hero) stato = 'hero';
+    return { pos, stato, puntata: puntate[pos] || 0, stack: 100 - (puntate[pos] || 0), nota: note[pos] };
+  });
+  const pot = Object.values(puntate).reduce((a, b) => a + b, 0);
+  return { posti, pot };
+}
+
+// --- Frequenze -------------------------------------------------------------
+const NOMI_COLORE = { fold: 'c-fold', check: 'c-fold', call: 'c-call', raise: 'c-raise', bet33: 'c-call', bet75: 'c-raise', allin: 'c-allin' };
+
+export function barreFreq(azioni, freq, scelta) {
+  return `<div class="barre">${azioni.map((a) => {
+    const f = freq[a.id] || 0;
+    return `<div class="barra ${a.id === scelta ? 'scelta' : ''}">
+      <div class="barra-et">${a.etichetta}${a.id === scelta ? ' <span class="tua">tua</span>' : ''}</div>
+      <div class="barra-fondo"><div class="barra-pieno ${NOMI_COLORE[a.id] || ''}" style="width:${(f * 100).toFixed(1)}%"></div></div>
+      <div class="barra-pct">${Math.round(f * 100)}%</div>
+    </div>`;
+  }).join('')}</div>`;
+}
+
+// --- Griglia 13x13 -----------------------------------------------------------
+// freq: { mano: { fold, call, raise } }
+export function griglia(freq, evidenzia = null, arrivo = null) {
+  let html = '<div class="griglia">';
+  for (const riga of GRIGLIA) {
+    for (const m of riga) {
+      const f = freq[m] || { fold: 1 };
+      const r = (f.raise || 0) * 100;
+      const c = (f.call || 0) * 100;
+      const sfondo = `linear-gradient(90deg, var(--raise) 0 ${r}%, var(--call) ${r}% ${r + c}%, var(--fold) ${r + c}% 100%)`;
+      const fuori = arrivo && !(arrivo[m] > 0);
+      html += `<div class="cella${m === evidenzia ? ' evid' : ''}${fuori ? ' fuori' : ''}" style="background:${sfondo}" data-mano="${m}">${m}</div>`;
+    }
+  }
+  return html + '</div>';
+}
+
+export function legenda(spot) {
+  const nomi = spot.tipo === 'rfi'
+    ? [['raise', 'Rilancia'], ['fold', 'Fold']]
+    : [['raise', spot.tipo === 'vsOpen' ? '3bet' : spot.tipo === 'vs3bet' ? '4bet' : 'All-in'], ['call', 'Call'], ['fold', 'Fold']];
+  return `<div class="legenda">${nomi.map(([k, n]) => `<span><i class="q c-${k}"></i>${n}</span>`).join('')}</div>`;
+}
