@@ -2,37 +2,57 @@
 //
 // Si gioca una mano intera a sei: gli avversari agiscono da soli secondo la
 // strategia (preflop con le tabelle di range.js, postflop con strategiaPostflop
-// "veloce"); a ogni decisione dell'eroe si mostra cosa farebbe il GTO e alla
-// fine si misura quanto ci si è attenuti.
+// o strategiaMultiway "veloce"); a ogni decisione dell'eroe si mostra cosa
+// farebbe il GTO e alla fine si misura quanto ci si è attenuti.
 //
-// SEMPLIFICAZIONI (i range preflop coprono solo spot a due giocatori):
-//  - Preflop il primo che entra apre (spot rfi). Niente limp: in rfi le azioni
-//    sono solo fold o raise (un'eventuale frequenza di call viene ignorata e le
-//    altre rinormalizzate).
-//  - Dopo l'apertura i giocatori successivi agiscono con vsOpen contro
-//    l'apritore; appena uno di loro chiama o 3betta, tutti quelli dopo foldano
-//    (niente squeeze, niente multiway).
-//  - Regola dell'eroe: se l'eroe deve ancora parlare dopo l'apertura, gli
-//    avversari seduti fra l'apritore e l'eroe foldano senza pensarci, così
-//    l'eroe affronta sempre un'apertura "pulita" con lo spot vsOpen. Se l'eroe
-//    folda, quelli dopo di lui riprendono a giocare normalmente.
-//  - Se l'apritore riceve 3bet usa vs3bet; se 4betta, il 3bettor usa vs4bet;
-//    un 5bet è all-in e l'apritore lo chiama sempre (automatico, niente
-//    decisione): si scoprono le carte e si va a showdown.
+// PREFLOP (regole e semplificazioni):
+//  - Il primo che entra apre (spot rfi). Niente limp: in rfi le azioni sono
+//    solo fold o raise.
+//  - Dopo l'apertura chi parla usa vsOpen se nessuno ha ancora chiamato, lo
+//    spot squeeze (contro apertura + caller) se qualcuno ha chiamato. Con due
+//    caller chi parla dopo usa comunque squeeze col PRIMO caller come caller
+//    (semplificazione: non ci sono tabelle per apertura + due call).
+//  - Al massimo 4 giocatori vedono il flop: con apertura + 3 call tutti gli
+//    altri foldano.
+//  - Dopo una 3bet "normale" (vsOpen raise) chi parla dopo folda (niente cold
+//    call né cold 4bet) e l'apritore usa vs3bet. Dopo uno squeeze chi parla
+//    dopo folda; l'apritore e poi i caller rispondono con vsSqueeze (il ruolo
+//    'caller' è pensato per quando l'apritore ha foldato: se l'apritore ha
+//    chiamato lo si usa lo stesso).
+//  - Dopo una 4bet tutti gli altri foldano (anche chi aveva già chiamato lo
+//    squeeze) e chi aveva fatto 3bet/squeeze usa vs4bet contro chi ha fatto la
+//    4bet. Un 5bet è all-in e chi ha fatto la 4bet lo chiama sempre
+//    (automatico): si scoprono le carte e si va a showdown.
+//  - Regola dell'eroe: se l'eroe deve ancora parlare dopo l'apertura, chi sta
+//    fra l'apritore e l'eroe non rilancia mai (le sue 3bet/squeeze diventano
+//    fold; il call resta con la frequenza GTO), così l'eroe affronta sempre uno
+//    spot che esiste nelle tabelle (vsOpen o squeeze). Se nel piatto ci sono già
+//    3 giocatori prima dell'eroe, quelli fra loro e l'eroe foldano, così l'eroe
+//    può sempre entrare (al massimo da quarto). Se l'eroe folda, quelli dopo di
+//    lui riprendono a giocare normalmente.
 //  - Se tutti foldano fino al BB, il BB vince i bui.
-//  - Postflop sempre testa a testa: senza puntata da pagare check / bet33 /
-//    bet75 / allin, di fronte a una puntata fold / call / raise. Al massimo un
-//    rilancio per strada: dopo un raise l'altro può solo foldare o chiamare.
-//    Fra queste si offrono solo quelle che strategiaPostflop propone (per es.
-//    l'all-in compare solo se lo stack è al massimo ~1.1 volte il piatto);
-//    gli importi di bet e raise sono quelli del modulo postflop (raise = 3x).
-//  - Quando uno è all-in e l'altro ha chiamato si scoprono le carte rimaste.
+//
+// POSTFLOP:
+//  - Ordine di parola SB, BB, UTG, HJ, CO, BTN. Senza puntata da pagare check /
+//    bet33 / bet75 / allin, di fronte a una puntata fold / call / raise. Al
+//    massimo un rilancio per strada: dopo un raise gli altri possono solo
+//    foldare o chiamare. Fra queste si offrono solo quelle che la strategia
+//    propone (per es. l'all-in compare solo se lo stack è al massimo ~1.1 volte
+//    il piatto); gli importi di bet e raise sono quelli del modulo postflop.
+//  - Con 2 giocatori in gioco si usa strategiaPostflop (testa a testa), con 3 o
+//    4 strategiaMultiway (approssimata, vedi src/postflop/multiway.js). Se in un
+//    piatto a tre uno folda, da lì si gioca testa a testa.
+//  - Quando uno è all-in e gli altri hanno chiamato si scoprono le carte rimaste.
 //  - Il range "pubblico" di ciascuno è sempre quello del GTO per l'azione fatta
 //    (anche se l'eroe ha giocato fuori strategia).
 //
 // CONTI: tutto in bb, arrotondato al centesimo a ogni passaggio. Il piccolo
-// buio è 0.5, il grande 1, gli stack partono da 100. Niente side pot (a fine
-// preflop si è sempre al massimo in due e con stack uguali).
+// buio è 0.5, il grande 1, gli stack partono da 100. Niente side pot, e non
+// servono: chi arriva al flop ha messo tutti la stessa cifra (ognuno ha
+// pareggiato l'ultimo rilancio), quindi gli stack di chi è in gioco sono uguali
+// e restano uguali (ogni strada finisce con tutti allo stesso importo); un
+// all-in è sempre della stessa misura per tutti. Se per qualche motivo non
+// fosse così, l'eventuale eccedenza non chiamata torna a chi l'ha puntata.
 //
 // STATO: oggetto semplice serializzabile in JSON. Anche il generatore casuale è
 // dentro lo stato (campo `seme`), così una mano salvata e ricaricata riprende
@@ -42,15 +62,19 @@ import { nuovoMazzo, mescola, nomeMano } from '../motore/carte.js';
 import { valuta, categoria } from '../motore/valuta.js';
 import { POSIZIONI, strategia, rangeDopo, descriviSpot, nomeAzione, tagliaRilancio } from '../motore/range.js';
 import { strategiaPostflop, restringiRange } from '../postflop/strategia.js';
+import { strategiaMultiway, restringiRangeMultiway, sitMultiway } from '../postflop/multiway.js';
 
+const VERSIONE = 2;
 const STACK = 100;
 const PICCOLO = 0.5;
 const GRANDE = 1;
+const MAX_FLOP = 4; // giocatori al massimo che vedono il flop
 // ordine di parola postflop: chi viene prima è fuori posizione
 const ORDINE_POST = ['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN'];
 const STRADE = ['preflop', 'flop', 'turn', 'river'];
 const AZIONI_LIBERE = ['check', 'bet33', 'bet75', 'allin'];
 const FRAZIONE_PUNTATA = { bet33: 0.33, bet75: 0.75 };
+const CHI = { UTG: 'UTG', HJ: "l'HJ", CO: 'il CO', BTN: 'il BTN', SB: 'lo SB', BB: 'il BB' };
 
 // ---------------------------------------------------------------- utilità
 
@@ -158,6 +182,21 @@ function rangePieno() {
   return r;
 }
 
+// uno spot esiste nelle tabelle? (in cache)
+const SPOT_OK = new Map();
+function spotOk(spot) {
+  const k = JSON.stringify(spot);
+  if (SPOT_OK.has(k)) return SPOT_OK.get(k);
+  let ok = true;
+  try {
+    strategia(spot);
+  } catch (e) {
+    ok = false;
+  }
+  SPOT_OK.set(k, ok);
+  return ok;
+}
+
 // ----------------------------------------------------------------- nuova mano
 
 export function nuovaMano({ heroPos = null, rng = Math.random, mani = null } = {}) {
@@ -165,7 +204,7 @@ export function nuovaMano({ heroPos = null, rng = Math.random, mani = null } = {
     throw new Error(`Posizione dell'eroe sconosciuta: ${heroPos}`);
   }
   const stato = {
-    versione: 1,
+    versione: VERSIONE,
     seme: Math.floor(rng() * 4294967296) >>> 0,
     heroPos: null,
     fase: 'preflop',
@@ -213,11 +252,15 @@ export function nuovaMano({ heroPos = null, rng = Math.random, mani = null } = {
   metti(giocatore(stato, 'BB'), GRANDE);
   stato.storia.push(`SB mette il piccolo buio (${bb(PICCOLO)}), BB il grande (${bb(GRANDE)})`);
   stato.pre = {
-    tappa: 'rfi',
+    tappa: 'rfi', // rfi -> aperto -> (vs3bet | vsSqueeze) -> vs4bet
     indice: 0,
     apritore: null,
-    difensore: null,
-    livello: 1, // 1 = solo i bui, 2 = apertura, 3 = 3bet, 4 = 4bet, 5 = 5bet
+    callers: [], // chi ha chiamato l'apertura, in ordine
+    treBettor: null, // chi ha fatto 3bet o squeeze
+    quattroBettor: null,
+    daRispondere: [], // dopo uno squeeze: apritore e caller, in ordine
+    indiceRisposta: 0,
+    livello: 1, // 1 = solo i bui, 2 = apertura, 3 = 3bet/squeeze, 4 = 4bet, 5 = 5bet
     ultimoRilancio: null,
     ultime: {}, // pos -> { spot, azione }: ultima azione preflop di ciascuno
   };
@@ -225,6 +268,14 @@ export function nuovaMano({ heroPos = null, rng = Math.random, mani = null } = {
 }
 
 // --------------------------------------------------------------------- preflop
+
+function foldaAuto(stato, pos, motivo) {
+  const g = giocatore(stato, pos);
+  if (!g.inGioco) return;
+  g.inGioco = false;
+  stato.storia.push(`${chi(stato, pos)} folda`);
+  if (motivo) stato.avvisi.push(motivo);
+}
 
 function turnoPreflop(stato) {
   const p = stato.pre;
@@ -237,52 +288,104 @@ function turnoPreflop(stato) {
     const pos = POSIZIONI[p.indice];
     return { pos, fase: 'preflop', spot: { tipo: 'rfi', hero: pos }, ammesse: ['fold', 'raise'] };
   }
-  if (p.tappa === 'vsOpen') {
+
+  if (p.tappa === 'aperto') {
     const iHero = POSIZIONI.indexOf(stato.heroPos);
-    const heroDeveParlare = giocatore(stato, stato.heroPos).inGioco && iHero > POSIZIONI.indexOf(p.apritore);
     while (p.indice < 6) {
       const pos = POSIZIONI[p.indice];
-      if (heroDeveParlare && p.indice < iHero) {
-        // regola dell'eroe: chi sta fra l'apritore e l'eroe passa la mano
-        const g = giocatore(stato, pos);
-        g.inGioco = false;
-        stato.storia.push(`${chi(stato, pos)} folda`);
+      const g = giocatore(stato, pos);
+      if (!g.inGioco) {
         p.indice++;
         continue;
       }
+      const heroDeveParlare = giocatore(stato, stato.heroPos).inGioco && iHero > p.indice;
+      const nelPiatto = 1 + p.callers.length;
+      if (nelPiatto >= MAX_FLOP || (pos !== stato.heroPos && heroDeveParlare && nelPiatto >= MAX_FLOP - 1)) {
+        // al massimo 4 al flop (e l'eroe deve poter entrare)
+        foldaAuto(stato, pos, null);
+        p.indice++;
+        continue;
+      }
+      let spot = p.callers.length === 0
+        ? { tipo: 'vsOpen', hero: pos, villain: p.apritore }
+        : { tipo: 'squeeze', hero: pos, villain: p.apritore, caller: p.callers[0] };
+      let senzaTabella = false;
+      if (!spotOk(spot) && spot.tipo === 'squeeze') {
+        // il caller è in una posizione che le tabelle squeeze non prevedono (lo SB):
+        // si gioca vsOpen contro l'apritore, ma solo fold o call
+        stato.avvisi.push(`squeeze senza tabella (caller ${p.callers[0]}): ${pos} usa vsOpen senza rilancio`);
+        spot = { tipo: 'vsOpen', hero: pos, villain: p.apritore };
+        senzaTabella = true;
+      }
+      if (!spotOk(spot)) {
+        foldaAuto(stato, pos, `spot mancante: ${JSON.stringify(spot)}, folda`);
+        p.indice++;
+        continue;
+      }
+      // regola dell'eroe: chi sta fra l'apritore e l'eroe non rilancia
+      const vietaRilancio = senzaTabella || (pos !== stato.heroPos && heroDeveParlare);
       return {
         pos,
         fase: 'preflop',
-        spot: { tipo: 'vsOpen', hero: pos, villain: p.apritore },
-        ammesse: ['fold', 'call', 'raise'],
+        spot,
+        ammesse: vietaRilancio ? ['fold', 'call'] : ['fold', 'call', 'raise'],
+        vietaRilancio,
       };
     }
-    // nessuno ha difeso: l'apritore vince i bui
-    chiudi(stato, [p.apritore], null);
+    if (!p.callers.length) chiudi(stato, [p.apritore], null); // nessuno ha difeso
+    else vaiAlFlop(stato);
     return null;
   }
+
   if (p.tappa === 'vs3bet') {
     return {
       pos: p.apritore,
       fase: 'preflop',
-      spot: { tipo: 'vs3bet', hero: p.apritore, villain: p.difensore },
+      spot: { tipo: 'vs3bet', hero: p.apritore, villain: p.treBettor },
       ammesse: ['fold', 'call', 'raise'],
     };
   }
-  // vs4bet
+
+  if (p.tappa === 'vsSqueeze') {
+    while (p.indiceRisposta < p.daRispondere.length) {
+      const pos = p.daRispondere[p.indiceRisposta];
+      if (!giocatore(stato, pos).inGioco) {
+        p.indiceRisposta++;
+        continue;
+      }
+      const ruolo = pos === p.apritore ? 'apritore' : 'caller';
+      const altro = ruolo === 'apritore' ? p.callers[0] : p.apritore;
+      const spot = { tipo: 'vsSqueeze', hero: pos, villain: p.treBettor, altro, ruolo };
+      if (!spotOk(spot)) {
+        // un caller in una posizione che le tabelle vsSqueeze non prevedono (lo SB): folda
+        foldaAuto(stato, pos, `vsSqueeze senza tabella per ${pos}: folda`);
+        p.indiceRisposta++;
+        continue;
+      }
+      return { pos, fase: 'preflop', spot, ammesse: ['fold', 'call', 'raise'] };
+    }
+    // hanno risposto tutti
+    if (attivi(stato).length < 2) chiudi(stato, [p.treBettor], null);
+    else vaiAlFlop(stato);
+    return null;
+  }
+
+  // vs4bet: chi aveva fatto 3bet/squeeze contro chi ha fatto la 4bet
   return {
-    pos: p.difensore,
+    pos: p.treBettor,
     fase: 'preflop',
-    spot: { tipo: 'vs4bet', hero: p.difensore, villain: p.apritore },
+    spot: { tipo: 'vs4bet', hero: p.treBettor, villain: p.quattroBettor },
     ammesse: ['fold', 'call', 'raise'],
   };
 }
 
+// dopo un rilancio, chi deve ancora parlare per la prima volta folda
 function foldaResto(stato, daIndice) {
   const p = stato.pre;
+  const dentro = new Set([p.apritore, ...p.callers, p.treBettor, p.quattroBettor]);
   for (let i = daIndice; i < 6; i++) {
     const g = giocatore(stato, POSIZIONI[i]);
-    if (g.inGioco && g.pos !== p.apritore && g.pos !== p.difensore) {
+    if (g.inGioco && !dentro.has(g.pos)) {
       g.inGioco = false;
       stato.storia.push(`${chi(stato, g.pos)} folda`);
     }
@@ -314,9 +417,10 @@ function applicaPreflop(stato, t, id) {
   if (id === 'fold') {
     g.inGioco = false;
     stato.storia.push(`${chi(stato, t.pos)} folda`);
-    if (tipo === 'rfi' || tipo === 'vsOpen') p.indice++;
-    else if (tipo === 'vs3bet') chiudi(stato, [p.difensore], null);
-    else chiudi(stato, [p.apritore], null);
+    if (tipo === 'rfi' || tipo === 'vsOpen' || tipo === 'squeeze') p.indice++;
+    else if (tipo === 'vs3bet') chiudi(stato, [p.treBettor], null);
+    else if (tipo === 'vsSqueeze') p.indiceRisposta++;
+    else chiudi(stato, [p.quattroBettor], null);
     return;
   }
 
@@ -324,29 +428,48 @@ function applicaPreflop(stato, t, id) {
     // id === 'raise'
     rilancia(stato, g, t.spot);
     p.apritore = t.pos;
-    p.tappa = 'vsOpen';
+    p.tappa = 'aperto';
     p.indice = POSIZIONI.indexOf(t.pos) + 1;
     return;
   }
 
-  if (tipo === 'vsOpen') {
-    p.difensore = t.pos;
-    if (id === 'call') chiama(stato, g);
-    else rilancia(stato, g, t.spot);
+  if (tipo === 'vsOpen' || tipo === 'squeeze') {
+    if (id === 'call') {
+      chiama(stato, g);
+      p.callers.push(t.pos);
+      p.indice++;
+      return;
+    }
+    // 3bet (nessun caller) o squeeze (con caller)
+    rilancia(stato, g, t.spot);
+    p.treBettor = t.pos;
     foldaResto(stato, POSIZIONI.indexOf(t.pos) + 1);
-    if (id === 'call') vaiAlFlop(stato);
-    else p.tappa = 'vs3bet';
+    if (tipo === 'vsOpen') p.tappa = 'vs3bet';
+    else {
+      p.tappa = 'vsSqueeze';
+      p.daRispondere = [p.apritore, ...p.callers];
+      p.indiceRisposta = 0;
+    }
     return;
   }
 
-  if (tipo === 'vs3bet') {
+  if (tipo === 'vs3bet' || tipo === 'vsSqueeze') {
     if (id === 'call') {
       chiama(stato, g);
-      vaiAlFlop(stato);
-    } else {
-      rilancia(stato, g, t.spot);
-      p.tappa = 'vs4bet';
+      if (tipo === 'vs3bet') vaiAlFlop(stato);
+      else p.indiceRisposta++;
+      return;
     }
+    // 4bet: tutti gli altri (tranne chi ha fatto 3bet/squeeze) foldano
+    rilancia(stato, g, t.spot);
+    p.quattroBettor = t.pos;
+    for (const altro of attivi(stato)) {
+      if (altro.pos !== p.treBettor && altro.pos !== t.pos) {
+        altro.inGioco = false;
+        stato.storia.push(`${chi(stato, altro.pos)} folda`);
+      }
+    }
+    p.tappa = 'vs4bet';
     return;
   }
 
@@ -356,10 +479,9 @@ function applicaPreflop(stato, t, id) {
     vaiAlFlop(stato);
     return;
   }
-  // 5bet all-in: l'apritore chiama sempre
+  // 5bet all-in: chi ha fatto la 4bet chiama sempre
   rilancia(stato, g, t.spot);
-  const apr = giocatore(stato, p.apritore);
-  chiama(stato, apr);
+  chiama(stato, giocatore(stato, p.quattroBettor));
   restituisciEccesso(stato);
   scopriEShowdown(stato);
 }
@@ -381,7 +503,7 @@ function rangeDaPreflop(stato, pos) {
     try {
       const unione = {};
       for (const az of ['call', 'raise']) {
-        for (const [m, p] of Object.entries(rangeDopo(u.spot, az))) unione[m] = Math.min(1, (unione[m] || 0) + p);
+        for (const [m, q] of Object.entries(rangeDopo(u.spot, az))) unione[m] = Math.min(1, (unione[m] || 0) + q);
       }
       r = unione;
     } catch (e) {
@@ -395,19 +517,29 @@ function rangeDaPreflop(stato, pos) {
 
 function vaiAlFlop(stato) {
   const p = stato.pre;
-  const [a, b] = attivi(stato).map((g) => g.pos);
-  const oop = ORDINE_POST.indexOf(a) < ORDINE_POST.indexOf(b) ? a : b;
-  const ip = oop === a ? b : a;
+  const att = attivi(stato);
+  if (att.length < 2) {
+    chiudi(stato, att.map((g) => g.pos), null);
+    return;
+  }
+  const iniziali = ORDINE_POST.filter((pos) => att.some((g) => g.pos === pos));
+  const range = {};
+  for (const g of att) range[g.pos] = rangeDaPreflop(stato, g.pos);
+  if (new Set(att.map((g) => g.stack)).size > 1) {
+    stato.avvisi.push(`stack diversi al flop: ${att.map((g) => `${g.pos} ${g.stack}`).join(', ')}`);
+  }
   stato.post = {
-    oop,
-    ip,
+    iniziali, // chi ha visto il flop, in ordine di parola
     aggressore: p.ultimoRilancio,
     tipoPiatto: p.livello >= 3 ? '3bet' : 'singolo',
-    range: { [a]: rangeDaPreflop(stato, a), [b]: rangeDaPreflop(stato, b) },
-    turno: oop,
-    haAgito: {},
+    range,
+    turno: null,
+    haAgito: {}, // ha agito dopo l'ultima puntata (non deve più parlare se nessuno rilancia)
+    agito: {}, // ha agito almeno una volta in questa strada
     rilancio: false,
+    chiPunta: null,
   };
+  if (att.length >= 3) stato.storia.push(`Piatto a ${att.length} giocatori`);
   iniziaStrada(stato, 'flop');
 }
 
@@ -420,24 +552,27 @@ function iniziaStrada(stato, strada) {
   pescaBoard(stato, strada === 'flop' ? 3 : 1);
   for (const g of stato.giocatori) g.puntataStrada = 0;
   const post = stato.post;
-  post.turno = post.oop;
   post.haAgito = {};
+  post.agito = {};
   post.rilancio = false;
+  post.chiPunta = null;
+  post.turno = post.iniziali.find((pos) => {
+    const g = giocatore(stato, pos);
+    return g.inGioco && g.stack > 0;
+  }) || null;
   const nome = strada === 'flop' ? 'Flop' : strada === 'turn' ? 'Turn' : 'River';
   const carte = strada === 'flop' ? stato.board.join(' ') : stato.board[stato.board.length - 1];
   stato.storia.push(`— ${nome}: ${carte} (piatto ${bb(totalePiatto(stato))}) —`);
-  if (attivi(stato).some((g) => g.stack <= 0)) scopriEShowdown(stato);
+  if (attivi(stato).some((g) => g.stack <= 0) || !post.turno) scopriEShowdown(stato);
 }
 
-function altroDi(stato, pos) {
-  return pos === stato.post.oop ? stato.post.ip : stato.post.oop;
-}
-
-function situazione(stato, pos) {
+// situazione testa a testa (come prima) vista da `pos`, con in più gli avversari
+function sitTestaATesta(stato, pos) {
   const post = stato.post;
   const p = giocatore(stato, pos);
-  const o = giocatore(stato, altroDi(stato, pos));
+  const o = attivi(stato).find((g) => g.pos !== pos);
   const daPagare = r2(Math.max(0, o.puntataStrada - p.puntataStrada));
+  const iP = ORDINE_POST.indexOf(pos);
   return {
     mie: p.carte.slice(),
     board: stato.board.slice(),
@@ -447,26 +582,70 @@ function situazione(stato, pos) {
     daPagare,
     puntataVillain: o.puntataStrada,
     ruolo: pos === post.aggressore ? 'aggressore' : 'difensore',
-    inPosizione: pos === post.ip,
+    inPosizione: iP > ORDINE_POST.indexOf(o.pos),
     rangeHero: post.range[pos],
     rangeVillain: post.range[o.pos],
     tipoPiatto: post.tipoPiatto,
+    heroPos: pos,
+    numeroGiocatori: 2,
+    chiPunta: daPagare > 0 ? o.pos : null,
+    aggressorePos: post.aggressore,
+    avversari: post.iniziali.filter((q) => q !== pos).map((q) => {
+      const g = giocatore(stato, q);
+      return {
+        pos: q,
+        range: post.range[q],
+        inGioco: g.inGioco,
+        giaAgito: !!post.agito[q],
+        dietroHero: ORDINE_POST.indexOf(q) > iP,
+        aggressore: q === post.aggressore,
+        puntata: g.puntataStrada,
+      };
+    }),
   };
+}
+
+// situazione multiway vista da `pos`
+function sitMulti(stato, pos) {
+  const post = stato.post;
+  return sitMultiway({
+    heroPos: pos,
+    board: stato.board,
+    strada: stato.fase,
+    giocatori: post.iniziali.map((q) => {
+      const g = giocatore(stato, q);
+      return {
+        pos: q,
+        mie: q === pos ? g.carte : undefined,
+        range: post.range[q],
+        inGioco: g.inGioco,
+        stack: g.stack,
+        puntata: g.puntataStrada,
+        giaAgito: !!post.agito[q],
+      };
+    }),
+    piatto: totalePiatto(stato),
+    aggressore: post.aggressore,
+    tipoPiatto: post.tipoPiatto,
+    chiPunta: post.chiPunta,
+  });
 }
 
 function turnoPostflop(stato) {
   const post = stato.post;
   const pos = post.turno;
   const p = giocatore(stato, pos);
-  const o = giocatore(stato, altroDi(stato, pos));
-  const sit = situazione(stato, pos);
+  const att = attivi(stato);
+  const multi = att.length >= 3;
+  const sit = multi ? sitMulti(stato, pos) : sitTestaATesta(stato, pos);
   let ammesse;
   if (sit.daPagare <= 0) ammesse = AZIONI_LIBERE.slice();
   else {
     ammesse = ['fold', 'call'];
-    if (!post.rilancio && o.stack > 0 && p.stack > sit.daPagare) ammesse.push('raise');
+    const altriConFiches = att.some((g) => g.pos !== pos && g.stack > 0);
+    if (!post.rilancio && altriConFiches && p.stack > sit.daPagare) ammesse.push('raise');
   }
-  return { pos, fase: stato.fase, sit, ammesse };
+  return { pos, fase: stato.fase, sit, ammesse, multi };
 }
 
 // importo "fino a" (puntata totale sulla strada) per bet e raise
@@ -487,12 +666,12 @@ function importoPostflop(stato, pos, id, sit, azioniStrategia) {
 }
 
 function restituisciEccesso(stato) {
-  // se uno ha chiamato per meno (all-in corto) l'eccedenza torna a chi ha puntato
-  const [a, b] = attivi(stato);
-  if (!a || !b) return;
-  const [alto, basso] = a.puntataStrada >= b.puntataStrada ? [a, b] : [b, a];
-  const eccesso = r2(alto.puntataStrada - basso.puntataStrada);
-  if (eccesso > 0 && basso.stack <= 0) {
+  // se gli altri hanno chiamato per meno (all-in corti) l'eccedenza torna a chi ha puntato
+  const att = attivi(stato).slice().sort((a, b) => b.puntataStrada - a.puntataStrada);
+  if (att.length < 2) return;
+  const alto = att[0];
+  const eccesso = r2(alto.puntataStrada - att[1].puntataStrada);
+  if (eccesso > 0 && att.slice(1).every((g) => g.stack <= 0)) {
     alto.stack = r2(alto.stack + eccesso);
     alto.puntataStrada = r2(alto.puntataStrada - eccesso);
     alto.investito = r2(alto.investito - eccesso);
@@ -500,53 +679,77 @@ function restituisciEccesso(stato) {
   }
 }
 
+// passa la parola al prossimo che deve agire, o chiude la strada
+function prossimo(stato, pos) {
+  const post = stato.post;
+  const max = puntataMassima(stato);
+  const ordine = post.iniziali;
+  const i0 = ordine.indexOf(pos);
+  for (let k = 1; k <= ordine.length; k++) {
+    const q = ordine[(i0 + k) % ordine.length];
+    const g = giocatore(stato, q);
+    if (g.inGioco && g.stack > 0 && (!post.haAgito[q] || g.puntataStrada < max)) {
+      post.turno = q;
+      return;
+    }
+  }
+  fineStrada(stato);
+}
+
 function applicaPostflop(stato, t, id, azioniStrategia) {
   const post = stato.post;
   const pos = t.pos;
   const p = giocatore(stato, pos);
-  const altro = altroDi(stato, pos);
-  const o = giocatore(stato, altro);
 
   // il range pubblico di chi agisce si restringe con l'azione fatta
   try {
-    const nuovo = restringiRange(post.range[pos], stato.board, t.sit, id);
+    const nuovo = t.multi
+      ? restringiRangeMultiway(post.range[pos], stato.board, t.sit, id)
+      : restringiRange(post.range[pos], stato.board, t.sit, id);
     if (!rangeVuoto(nuovo)) post.range[pos] = nuovo;
   } catch (e) {
     stato.avvisi.push(`restringiRange: ${e.message}`);
   }
+  post.agito[pos] = true;
 
   if (id === 'fold') {
     p.inGioco = false;
     stato.storia.push(`${chi(stato, pos)} folda`);
-    chiudi(stato, [altro], null);
+    const restano = attivi(stato);
+    if (restano.length === 1) {
+      chiudi(stato, [restano[0].pos], null);
+      return;
+    }
+    prossimo(stato, pos);
     return;
   }
   if (id === 'check') {
     post.haAgito[pos] = true;
     stato.storia.push(`${chi(stato, pos)} fa check`);
-    if (post.haAgito[altro]) fineStrada(stato);
-    else post.turno = altro;
+    prossimo(stato, pos);
     return;
   }
   if (id === 'call') {
     const prima = p.puntataStrada;
-    metti(p, o.puntataStrada);
+    metti(p, puntataMassima(stato));
+    post.haAgito[pos] = true;
     const tutto = p.stack <= 0 ? ' (all-in)' : '';
     stato.storia.push(`${chi(stato, pos)} chiama ${bb(p.puntataStrada - prima)}${tutto}`);
     restituisciEccesso(stato);
-    fineStrada(stato);
+    prossimo(stato, pos);
     return;
   }
   // bet33 / bet75 / allin / raise
   const finoA = importoPostflop(stato, pos, id, t.sit, azioniStrategia);
   metti(p, finoA);
   if (id === 'raise') post.rilancio = true;
+  for (const g of attivi(stato)) post.haAgito[g.pos] = false;
   post.haAgito[pos] = true;
-  post.haAgito[altro] = false;
+  post.chiPunta = pos;
   if (p.stack <= 0) stato.storia.push(`${chi(stato, pos)} va all-in (${bb(p.puntataStrada)})`);
   else if (id === 'raise') stato.storia.push(`${chi(stato, pos)} rilancia a ${bb(p.puntataStrada)}`);
   else stato.storia.push(`${chi(stato, pos)} punta ${bb(p.puntataStrada)}`);
-  post.turno = altro;
+  prossimo(stato, pos);
 }
 
 function fineStrada(stato) {
@@ -606,6 +809,7 @@ function chiudi(stato, vincitori, showdown) {
     showdown,
     risultatoHero: r2(hero.stack - STACK),
     faseFinale: stato.fase, // strada in cui si è chiusa l'azione
+    giocatoriAlFlop: stato.post ? stato.post.iniziali.length : 0,
   };
   stato.fase = 'fine';
   stato.attesa = null;
@@ -640,6 +844,7 @@ function uscitaDecisione(stato) {
     carte: hero.carte.slice(),
     mano: nomeMano(hero.carte[0], hero.carte[1]),
     heroPos: stato.heroPos,
+    numeroGiocatori: attivi(stato).length,
   };
   if (a.fase === 'preflop') out.spot = { ...a.spot };
   else out.sit = a.sit;
@@ -657,6 +862,7 @@ function uscitaFine(stato) {
     storia: stato.storia.slice(),
     board: stato.board.slice(),
     tavolo: tavolo(stato),
+    giocatoriAlFlop: e.giocatoriAlFlop || 0,
   };
 }
 
@@ -671,7 +877,10 @@ function frequenzePreflop(stato, t) {
   } catch (e) {
     stato.avvisi.push(`strategia ${t.spot.tipo}: ${e.message}`);
   }
-  return normalizza(f || { fold: 1 }, t.ammesse);
+  f = f || { fold: 1 };
+  // regola dell'eroe: il rilancio diventa fold
+  if (t.vietaRilancio) f = { fold: (f.fold || 0) + (f.raise || 0), call: f.call || 0 };
+  return normalizza(f, t.ammesse);
 }
 
 function etichettaPreflop(spot, id) {
@@ -688,26 +897,56 @@ function etichettaPostflopRipiego(id) {
   return { check: 'Check', bet33: 'Punta 33%', bet75: 'Punta 75%', allin: 'All-in', fold: 'Fold', call: 'Call', raise: 'Rilancia' }[id] || id;
 }
 
+// descrizione dello spot preflop, corretta quando la mano reale ha più giocatori
+// di quelli che lo spot delle tabelle prevede
+function spiegazionePreflop(stato, t) {
+  let s = '';
+  try {
+    s = descriviSpot(t.spot) || '';
+  } catch (e) {
+    return '';
+  }
+  const p = stato.pre;
+  if (t.spot.tipo === 'squeeze' && p.callers.length > 1) {
+    s += ` (ha chiamato anche ${p.callers.slice(1).map((q) => CHI[q]).join(' e ')})`;
+  }
+  if (t.spot.tipo === 'vsOpen' && p.tappa === 'aperto' && p.callers.length) {
+    s += ` e ${p.callers.map((q) => CHI[q]).join(' e ')} chiama (qui puoi solo foldare o chiamare)`;
+  }
+  if (t.spot.tipo === 'vsSqueeze') {
+    const prima = p.daRispondere.slice(0, p.indiceRisposta).filter((q) => q !== t.pos && giocatore(stato, q).inGioco);
+    const altro = t.spot.altro;
+    if (t.spot.ruolo === 'caller' && prima.includes(altro)) {
+      s = s.replace(` e ${CHI[altro]} folda`, ` e ${CHI[altro]} chiama`);
+    }
+    const extra = prima.filter((q) => q !== altro);
+    if (extra.length) s += ` (ha chiamato lo squeeze anche ${extra.map((q) => CHI[q]).join(' e ')})`;
+    if (t.spot.ruolo === 'apritore' && p.callers.length > 1) {
+      s += ` (aveva chiamato anche ${p.callers.slice(1).map((q) => CHI[q]).join(' e ')})`;
+    }
+  }
+  return s;
+}
+
+function strategiaPost(t, veloce, rng) {
+  return t.multi ? strategiaMultiway(t.sit, { veloce, rng }) : strategiaPostflop(t.sit, { veloce, rng });
+}
+
 function preparaAttesa(stato, t, rng) {
   if (t.fase === 'preflop') {
-    let spiegazione = '';
-    try {
-      spiegazione = descriviSpot(t.spot) || '';
-    } catch (e) {
-      /* niente spiegazione */
-    }
     stato.attesa = {
       fase: 'preflop',
       pos: t.pos,
       spot: t.spot,
       ammesse: t.ammesse,
+      vietaRilancio: !!t.vietaRilancio,
       azioni: t.ammesse.map((id) => ({ id, etichetta: etichettaPreflop(t.spot, id) })),
       freqGTO: frequenzePreflop(stato, t),
-      spiegazione,
+      spiegazione: spiegazionePreflop(stato, t),
     };
     return;
   }
-  const res = strategiaPostflop(t.sit, { veloce: false, rng });
+  const res = strategiaPost(t, false, rng);
   const perId = {};
   for (const a of res?.azioni || []) perId[a.id] = a;
   const ammesse = azioniValide(t.ammesse, res);
@@ -715,6 +954,7 @@ function preparaAttesa(stato, t, rng) {
     fase: t.fase,
     pos: t.pos,
     sit: t.sit,
+    multi: !!t.multi,
     ammesse,
     azioni: ammesse.map((id) => ({
       id,
@@ -739,7 +979,7 @@ function sceltaAvversario(stato, t, rng) {
   if (t.fase === 'preflop') return { id: pesca(frequenzePreflop(stato, t), rng), azioni: null };
   let res = null;
   try {
-    res = strategiaPostflop(t.sit, { veloce: true, rng });
+    res = strategiaPost(t, true, rng);
   } catch (e) {
     stato.avvisi.push(`strategiaPostflop: ${e.message}`);
   }
@@ -760,7 +1000,7 @@ export function avanza(stato) {
   const rng = creaRng(stato);
   for (let giri = 0; giri < 500 && !stato.esito; giri++) {
     const t = stato.fase === 'preflop' ? turnoPreflop(stato) : turnoPostflop(stato);
-    if (!t) continue; // la mano è avanzata da sola (fine mano)
+    if (!t) continue; // la mano è avanzata da sola (fine mano o flop)
     if (t.pos === stato.heroPos) {
       preparaAttesa(stato, t, rng);
       return uscitaDecisione(stato);
@@ -798,8 +1038,17 @@ export function agisciHero(stato, idAzione) {
     etichettaMigliore: etichetta(best),
     freqMigliore,
     punteggio: freqMigliore > 0 ? Math.min(1, freqScelta / freqMigliore) : 1,
+    numeroGiocatori: attivi(stato).length,
   });
-  const t = { pos: a.pos, fase: a.fase, spot: a.spot, sit: a.sit, ammesse: a.ammesse };
+  const t = {
+    pos: a.pos,
+    fase: a.fase,
+    spot: a.spot,
+    sit: a.sit,
+    ammesse: a.ammesse,
+    multi: !!a.multi,
+    vietaRilancio: !!a.vietaRilancio,
+  };
   stato.attesa = null;
   if (a.fase === 'preflop') applicaPreflop(stato, t, idAzione);
   else applicaPostflop(stato, t, idAzione, a.azioni);
@@ -823,6 +1072,7 @@ export function riepilogo(stato) {
     etichettaMigliore: d.etichettaMigliore,
     freqGTO: { ...d.freqGTO },
     punteggio: d.punteggio,
+    numeroGiocatori: d.numeroGiocatori || null,
   }));
   const aderenza = decisioni.length
     ? decisioni.reduce((s, d) => s + d.punteggio, 0) / decisioni.length

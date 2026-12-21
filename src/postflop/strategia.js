@@ -294,7 +294,7 @@ function contesto(sit) {
 // ---------------------------------------------------------------------------
 // Azioni disponibili
 
-function azioniDisponibili(ctx) {
+export function azioniDisponibili(ctx) {
   const { pot, stack, daPagare } = ctx;
   const azioni = [];
   if (daPagare <= 0) {
@@ -432,7 +432,7 @@ const SPINTA = {
 };
 
 /** Stima veloce dell'equity contro il range che punta (senza Monte Carlo). */
-function equityStimata(h, ctx) {
+export function equityStimata(h, ctx) {
   const r = ctx.daPagare / Math.max(ctx.pot, 1e-9);
   const base = h.eq;
   const tab = SPINTA[ctx.strada] || SPINTA.flop;

@@ -31,6 +31,8 @@ function controlla(cond, msg) {
 }
 
 const quasi = (a, b, eps = 1e-6) => Math.abs(a - b) <= eps;
+let decisioniMultiway = 0;
+let decisioniSqueeze = 0;
 
 function controllaCarte(stato, etichetta) {
   const tutte = [...stato.giocatori.flatMap((g) => g.carte), ...stato.board, ...stato.mazzo];
@@ -75,7 +77,13 @@ function giocaMano(politica, seme) {
     controlla(r.tavolo.length === 6 && r.tavolo.filter((t) => t.eHero).length === 1, `${etichetta}: tavolo strano`);
     controlla(r.storia.length > 0, `${etichetta}: storia vuota`);
     if (r.fase === 'preflop') controlla(!!r.spot, `${etichetta}: spot mancante`);
-    else controlla(!!r.sit && r.sit.board.length === r.board.length, `${etichetta}: sit mancante`);
+    else {
+      controlla(!!r.sit && r.sit.board.length === r.board.length, `${etichetta}: sit mancante`);
+      controlla(Array.isArray(r.sit?.avversari) && r.sit.avversari.filter((a) => a.inGioco).length === r.numeroGiocatori - 1, `${etichetta}: avversari nella sit`);
+      if (r.numeroGiocatori >= 3) decisioniMultiway++;
+    }
+    controlla(r.numeroGiocatori >= 2 && r.numeroGiocatori <= 6, `${etichetta}: numeroGiocatori ${r.numeroGiocatori}`);
+    if (r.spot && (r.spot.tipo === 'squeeze' || r.spot.tipo === 'vsSqueeze')) decisioniSqueeze++;
     // chiamare due volte avanza mentre si aspetta l'eroe non cambia niente
     const r2 = avanza(stato);
     controlla(JSON.stringify(r2) === JSON.stringify(r), `${etichetta}: avanza non idempotente`);
@@ -100,12 +108,15 @@ function giocaMano(politica, seme) {
   controlla([0, 3, 4, 5].includes(stato.board.length), `${etichetta}: board di ${stato.board.length} carte`);
   if (fine.showdown) {
     controlla(stato.board.length === 5, `${etichetta}: showdown senza board completo`);
-    controlla(fine.showdown.length === 2, `${etichetta}: showdown a ${fine.showdown.length}`);
+    controlla(fine.showdown.length >= 2 && fine.showdown.length <= 4, `${etichetta}: showdown a ${fine.showdown.length}`);
     controlla(fine.showdown.every((s) => typeof s.mano === 'string'), `${etichetta}: nome mano mancante`);
   }
   const ingioco = stato.giocatori.filter((g) => g.inGioco).length;
-  controlla(ingioco <= 2 || stato.esito.faseFinale === 'preflop', `${etichetta}: ${ingioco} giocatori in gioco`);
-  if (stato.esito.faseFinale !== 'preflop') controlla(ingioco <= 2, `${etichetta}: multiway postflop`);
+  const alFlop = stato.post ? stato.post.iniziali.length : 0;
+  controlla(ingioco <= 4, `${etichetta}: ${ingioco} giocatori in gioco`);
+  controlla(alFlop === 0 || (alFlop >= 2 && alFlop <= 4), `${etichetta}: ${alFlop} giocatori al flop`);
+  controlla(fine.giocatoriAlFlop === alFlop, `${etichetta}: giocatoriAlFlop sbagliato`);
+  if (stato.esito.faseFinale !== 'preflop') controlla(alFlop >= 2 && ingioco <= alFlop, `${etichetta}: giocatori postflop`);
   const rie = riepilogo(stato);
   controlla(rie.decisioni.length === stato.decisioni.length, `${etichetta}: riepilogo`);
   return { stato, fine, rie };
@@ -120,6 +131,9 @@ function lotto(politica, semeBase) {
   let netto = 0;
   const avvisi = {};
   const decisioniPerFase = { preflop: 0, flop: 0, turn: 0, river: 0 };
+  const alFlop = { 2: 0, 3: 0, 4: 0 };
+  const showdownA = { 2: 0, 3: 0, 4: 0 };
+  const multi0 = decisioniMultiway, sq0 = decisioniSqueeze;
   const t0 = performance.now();
   for (let i = 0; i < MANI; i++) {
     const esito = giocaMano(politica, semeBase + i);
@@ -128,6 +142,8 @@ function lotto(politica, semeBase) {
     if (fine.showdown) fasi.showdown++;
     else fasi[stato.esito.faseFinale]++;
     posizioni[stato.heroPos] = (posizioni[stato.heroPos] || 0) + 1;
+    if (stato.post) alFlop[stato.post.iniziali.length]++;
+    if (fine.showdown) showdownA[fine.showdown.length]++;
     decisioni += rie.decisioni.length;
     for (const d of rie.decisioni) decisioniPerFase[d.fase]++;
     if (rie.aderenza !== null) {
@@ -151,6 +167,10 @@ function lotto(politica, semeBase) {
     bbPer100: (netto / MANI) * 100,
     ms,
     avvisi,
+    alFlop,
+    showdownA,
+    decisioniMultiway: decisioniMultiway - multi0,
+    decisioniSqueeze: decisioniSqueeze - sq0,
   };
 }
 
@@ -162,6 +182,11 @@ function stampa(nome, r) {
   console.log(`  decisioni dell'eroe: ${r.decisioni} ${JSON.stringify(r.decisioniPerFase)}`);
   console.log(`  aderenza media: ${r.aderenza?.toFixed(3)} su ${r.maniConDecisioni} mani con decisioni`);
   console.log(`  risultato eroe: ${r.bbPer100.toFixed(1)} bb/100`);
+  const flop = r.alFlop[2] + r.alFlop[3] + r.alFlop[4];
+  const quota = (k) => `${r.alFlop[k]} (${((r.alFlop[k] / Math.max(1, flop)) * 100).toFixed(1)}%)`;
+  console.log(`  giocatori al flop: 2-way ${quota(2)}, 3-way ${quota(3)}, 4-way ${quota(4)} su ${flop} flop`);
+  console.log(`  showdown per numero di giocatori: ${JSON.stringify(r.showdownA)}`);
+  console.log(`  decisioni dell'eroe in multiway (postflop): ${r.decisioniMultiway}, preflop squeeze/vsSqueeze: ${r.decisioniSqueeze}`);
   console.log(`  tempo medio per mano: ${r.ms.toFixed(1)} ms`);
   if (Object.keys(r.avvisi).length) console.log(`  avvisi: ${JSON.stringify(r.avvisi)}`);
 }
@@ -192,12 +217,24 @@ stampa('GTO (azione più frequente)', gto);
 const caso = lotto('casuale', 500000);
 stampa('casuale', caso);
 
-const gravi = ['strategiaPostflop', 'restringiRange', 'rangeDopo', 'strategia preflop'];
+const gravi = ['strategiaPostflop', 'restringiRange', 'rangeDopo', 'strategia ', 'spot mancante', 'stack diversi'];
 for (const r of [gto, caso]) {
   for (const k of Object.keys(r.avvisi)) controlla(!gravi.some((g) => k.startsWith(g)), `avvisi di errore: ${k} x${r.avvisi[k]}`);
 }
 controlla(gto.aderenza > 0.99, `aderenza GTO troppo bassa: ${gto.aderenza}`);
 controlla(caso.aderenza < gto.aderenza - 0.25, `aderenza casuale troppo alta: ${caso.aderenza}`);
+{
+  // distribuzione credibile dei giocatori al flop (somma dei due lotti)
+  const tot = (k) => gto.alFlop[k] + caso.alFlop[k];
+  const flop = tot(2) + tot(3) + tot(4);
+  controlla(tot(2) / flop > 0.6, `troppo pochi flop testa a testa: ${tot(2)}/${flop}`);
+  controlla(tot(3) / flop > 0.03 && tot(3) / flop < 0.35, `quota di flop a tre strana: ${tot(3)}/${flop}`);
+  controlla(tot(4) > 0 && tot(4) / flop < 0.08, `quota di flop a quattro strana: ${tot(4)}/${flop}`);
+  controlla(tot(4) < tot(3), 'i flop a quattro devono essere meno di quelli a tre');
+  controlla(gto.decisioniMultiway + caso.decisioniMultiway > 0, "l'eroe non decide mai in multiway");
+  controlla(gto.decisioniSqueeze + caso.decisioniSqueeze > 0, "l'eroe non affronta mai squeeze/vsSqueeze");
+  controlla(gto.showdownA[3] + caso.showdownA[3] > 0, 'nessuno showdown a tre');
+}
 for (const f of ['preflop', 'flop', 'turn', 'river', 'showdown']) {
   controlla(gto.fasi[f] + caso.fasi[f] > 0, `nessuna mano finita a ${f}`);
 }

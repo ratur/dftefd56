@@ -4,7 +4,7 @@
 //
 // Quando aggiungi o togli file all'app, aggiorna FILE e alza VERSIONE.
 
-const VERSIONE = 'gto-v2';
+const VERSIONE = 'gto-v3';
 
 const FILE = [
   './',
@@ -25,6 +25,7 @@ const FILE = [
   './src/postflop/strategia.js',
   './src/postflop/texture.js',
   './src/postflop/spot.js',
+  './src/postflop/multiway.js',
   './src/mano/simula.js',
   './src/allenamento/preflop.js',
   './src/ui/vista.js',

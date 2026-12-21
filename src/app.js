@@ -4,6 +4,8 @@ import { generaSpotPreflop, creaSpot, strategiaCache, rangeDiArrivo, TIPI } from
 import { tavolo, postiPreflop, barreFreq, griglia, legenda, carta, testoBoard, fmtBB, nomeRilancio } from './ui/vista.js';
 import { POSIZIONI, spotValidi, descriviSpot, rangeDopo, percentuale } from './motore/range.js';
 import { strategiaPostflop, generaSpotPostflop, texture } from './postflop/strategia.js';
+import { strategiaMultiway } from './postflop/multiway.js';
+import { generaSpotMultiway } from './postflop/spot.js';
 import { nuovaMano, avanza, agisciHero, riepilogo } from './mano/simula.js';
 import { registraPWA, preparaInstallazione } from './pwa.js';
 import { risolviPerHero, spiegaSoluzione } from './allenamento/solver.js';
@@ -13,7 +15,7 @@ import { TRAGUARDI } from './traguardi.js';
 const app = document.getElementById('app');
 const S = {
   schermata: 'home',
-  filtri: { preflop: { tipo: 'tutti', posizione: 'tutte' }, postflop: { strada: 'tutte', ruolo: 'tutti' }, mano: { posizione: 'tutte' }, casuale: { preflop: 'si', postflop: 'si', mano: 'si' } },
+  filtri: { preflop: { tipo: 'tutti', posizione: 'tutte' }, postflop: { strada: 'tutte', ruolo: 'tutti', giocatori: 'tutti' }, mano: { posizione: 'tutte' }, casuale: { preflop: 'si', postflop: 'si', mano: 'si' } },
   casuale: false, // modalità casuale: pesca da tutte e tre le modalità
   corrente: null, // spot in gioco
   risposta: null, // esito dell'ultima scelta
@@ -164,7 +166,9 @@ function scegliPostflop() {
     <div class="chips">${[['tutte', 'Tutte'], ['flop', 'Flop'], ['turn', 'Turn'], ['river', 'River']].map(([k, n]) => chip('postflop.strada', k, n, f.strada === k)).join('')}</div>
     <h3>Ruolo</h3>
     <div class="chips">${[['tutti', 'Tutti'], ['aggressore', 'Hai rilanciato preflop'], ['difensore', 'Hai chiamato preflop']].map(([k, n]) => chip('postflop.ruolo', k, n, f.ruolo === k)).join('')}</div>
-    <p class="aiuto">Piatti testa a testa: rilanciati singoli e 3bet, in e fuori posizione.</p>
+    <h3>Giocatori nel piatto</h3>
+    <div class="chips">${[['tutti', 'Misti'], ['2', 'Testa a testa'], ['3', 'A tre']].map(([k, n]) => chip('postflop.giocatori', k, n, f.giocatori === k)).join('')}</div>
+    <p class="aiuto">Piatti rilanciati singoli e 3bet, in e fuori posizione. A tre si punta molto meno e quasi solo per valore: la strategia multiway è approssimata (nessun solver gestisce bene i piatti a tre sul telefono).</p>
     <button class="grande" data-a="inizia" data-m="postflop">Inizia</button>
   </main>`;
 }
@@ -195,7 +199,8 @@ function scegliMano() {
 // ------------------------------------------------------------------ allenamento (preflop/postflop/ripasso)
 function nuovoSpot(modo) {
   if (S.casuale) {
-    return modo === 'preflop' ? spotDaPreflop(generaSpotPreflop({})) : spotDaPostflop(generaSpotPostflop(Math.random, {}));
+    if (modo === 'preflop') return spotDaPreflop(generaSpotPreflop({}));
+    return spotDaPostflop(Math.random() < 0.15 ? generaSpotMultiway(Math.random, {}) : generaSpotPostflop(Math.random, {}));
   }
   if (modo === 'preflop') {
     const f = S.filtri.preflop;
@@ -205,6 +210,11 @@ function nuovoSpot(modo) {
   const filtro = {};
   if (f.strada !== 'tutte') filtro.strada = f.strada;
   if (f.ruolo !== 'tutti') filtro.ruolo = f.ruolo;
+  // a 3 giocatori: solo flop e turn (il generatore non fa river multiway)
+  const multi = f.giocatori === '3' || (f.giocatori === 'tutti' && f.strada !== 'river' && Math.random() < 0.2);
+  if (multi) {
+    try { return spotDaPostflop(generaSpotMultiway(Math.random, filtro)); } catch (e) { /* ripiego testa a testa */ }
+  }
   return spotDaPostflop(generaSpotPostflop(Math.random, filtro));
 }
 
@@ -223,14 +233,21 @@ function spotDaPreflop(s) {
 
 function spotDaPostflop(g) {
   const sit = g.sit;
-  const strat = strategiaPostflop(sit);
+  const multi = (g.numeroGiocatori || 2) > 2;
+  const strat = multi ? strategiaMultiway(sit) : strategiaPostflop(sit);
+  const inGioco = g.posizioniInGioco || [g.heroPos, g.villainPos];
+  const puntataDi = (pos) => {
+    const a = sit.avversari?.find((x) => x.pos === pos);
+    if (a) return a.puntata || 0;
+    return pos === g.villainPos ? sit.daPagare : 0;
+  };
   const posti = POSIZIONI.map((pos) => ({
     pos,
-    stato: pos === g.heroPos ? 'hero' : pos === g.villainPos ? 'attivo' : 'fold',
-    puntata: pos === g.villainPos ? sit.daPagare : 0,
-    stack: pos === g.villainPos ? sit.stack - (sit.daPagare || 0) : sit.stack,
+    stato: pos === g.heroPos ? 'hero' : inGioco.includes(pos) ? 'attivo' : 'fold',
+    puntata: pos === g.heroPos ? 0 : puntataDi(pos),
+    stack: pos === g.heroPos ? sit.stack : sit.stack - puntataDi(pos),
   }));
-  const bonusStrada = { flop: 80, turn: 140, river: 200 }[sit.strada] || 0;
+  const bonusStrada = ({ flop: 80, turn: 140, river: 200 }[sit.strada] || 0) + (multi ? 60 : 0);
   const c = {
     modo: 'postflop',
     carte: sit.mie,
@@ -244,7 +261,8 @@ function spotDaPostflop(g) {
     descrizione: g.descrizione,
     storia: g.storia,
     texture: texture(sit.board).descrizione,
-    categoria: `post:${sit.strada}:${sit.ruolo}:${sit.inPosizione ? 'ip' : 'oop'}`,
+    categoria: `post:${sit.strada}:${sit.ruolo}:${sit.inPosizione ? 'ip' : 'oop'}${multi ? ':mw' : ''}`,
+    multi,
     difficoltaExtra: bonusStrada,
     ripasso: { tipo: 'postflop', gen: g },
   };
@@ -285,6 +303,7 @@ function allena() {
       <p>${c.descrizione}</p>
       ${c.texture ? `<small class="tex">Board: ${c.texture}</small>` : ''}
       ${c.daSolver ? '<small class="solver">⚡ Risolto dal solver</small>' : ''}
+      ${c.multi ? '<small class="solver">👥 Piatto a tre</small>' : ''}
     </div>
     ${r ? rispostaHtml(c, r) : c.inAttesa ? attesaHtml(c.azioni) : `<div class="azioni">${c.azioni.map((a) => `<button class="azione az-${a.id}" data-a="scegli" data-id="${a.id}">${a.etichetta}</button>`).join('')}</div>`}
     <div class="sessione">Sessione: ${S.sessione.n} decisioni · precisione ${sess}</div>
@@ -608,7 +627,7 @@ function statistiche() {
 function nomeCategoria(k) {
   const [m, a, b, c] = k.split(':');
   if (m === 'pre') return `${TIPI[a] || a} · ${b}`;
-  if (m === 'post') return `${a} · ${b === 'aggressore' ? 'aggressore' : 'difensore'} ${c === 'ip' ? 'IP' : 'OOP'}`;
+  if (m === 'post') return `${a} · ${b === 'aggressore' ? 'aggressore' : 'difensore'} ${c === 'ip' ? 'IP' : 'OOP'}${k.endsWith(':mw') ? ' · a 3' : ''}`;
   if (m === 'mano') return `Mano completa · ${a}`;
   return k;
 }

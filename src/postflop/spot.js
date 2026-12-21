@@ -6,6 +6,7 @@
 import { rangeDopo, tagliaRilancio } from '../motore/range.js';
 import { nuovoMazzo, mescola, comboDi } from '../motore/carte.js';
 import { strategiaPostflop, restringiRange, formattaBB } from './strategia.js';
+import { strategiaMultiway, restringiRangeMultiway, sitMultiway } from './multiway.js';
 import { cartaBella } from './texture.js';
 
 const ORDINE_POSTFLOP = { SB: 0, BB: 1, UTG: 2, HJ: 3, CO: 4, BTN: 5 };
@@ -295,4 +296,248 @@ export function generaSpotPostflop(rng = Math.random, filtro = {}) {
     if (spot) return spot;
   }
   throw new Error('Impossibile generare uno spot postflop');
+}
+
+// ---------------------------------------------------------------------------
+// Spot MULTIWAY (piatti a tre) per l'allenamento postflop.
+// Configurazioni tipiche: un'apertura, un call in posizione e l'overcall di chi parla dopo
+// (quasi sempre il BB, che chiude l'azione col prezzo buono). Lo SB nelle nostre tabelle non fa
+// mai flat su un'apertura, quindi "apertura + call di SB e BB" non esiste qui; c'è invece lo
+// SB che overcalla dopo apertura del CO e call del BTN (raro).
+// Le strade precedenti si giocano con strategiaMultiway veloce senza fold (resta a tre), e alla
+// strada dello spot chi parla prima dell'eroe agisce davvero: l'eroe può trovarsi a decidere
+// senza puntata (anche dopo il check degli altri) o di fronte a una puntata, con chi ha già
+// pagato e chi deve ancora parlare.
+
+const CONFIG_MULTIWAY = [
+  { apre: 'CO', chiamano: ['BTN', 'BB'], peso: 30 },
+  { apre: 'UTG', chiamano: ['BTN', 'BB'], peso: 12 },
+  { apre: 'HJ', chiamano: ['BTN', 'BB'], peso: 12 },
+  { apre: 'HJ', chiamano: ['CO', 'BB'], peso: 10 },
+  { apre: 'UTG', chiamano: ['HJ', 'BB'], peso: 6 },
+  { apre: 'UTG', chiamano: ['CO', 'BB'], peso: 6 },
+  { apre: 'UTG', chiamano: ['HJ', 'BTN'], peso: 4 },
+  { apre: 'HJ', chiamano: ['CO', 'BTN'], peso: 4 },
+  { apre: 'CO', chiamano: ['BTN', 'SB'], peso: 3 },
+];
+
+const CACHE_PREFLOP_MW = new Map();
+
+function preparaPreflopMW(cfg) {
+  const k = cfg.apre + '-' + cfg.chiamano.join('-');
+  if (CACHE_PREFLOP_MW.has(k)) return CACHE_PREFLOP_MW.get(k);
+  let out = null;
+  try {
+    const open = tagliaRilancio({ tipo: 'rfi', hero: cfg.apre });
+    const [c1, c2] = cfg.chiamano;
+    const range = {
+      [cfg.apre]: rangeDopo({ tipo: 'rfi', hero: cfg.apre }, 'raise'),
+      [c1]: rangeDopo({ tipo: 'vsOpen', hero: c1, villain: cfg.apre }, 'call'),
+      [c2]: rangeDopo({ tipo: 'squeeze', hero: c2, villain: cfg.apre, caller: c1 }, 'call'),
+    };
+    const dentro = [cfg.apre, c1, c2];
+    const morto = (dentro.includes('SB') ? 0 : 0.5) + (dentro.includes('BB') ? 0 : 1);
+    out = {
+      aggressore: cfg.apre,
+      posizioni: dentro.slice().sort((a, b) => ORDINE_POSTFLOP[a] - ORDINE_POSTFLOP[b]),
+      range,
+      pot: 3 * open + morto,
+      stack: 100 - open,
+      storia: [cfg.apre + ' rilancia ' + formattaBB(open), c1 + ' chiama', c2 + ' chiama'],
+      frase: cfg.apre + ' apre a ' + formattaBB(open) + ', ' + c1 + ' chiama, ' + c2 + ' chiama.',
+    };
+    if (dentro.some((p) => !Object.keys(range[p]).length)) out = null;
+  } catch (e) {
+    out = null;
+  }
+  CACHE_PREFLOP_MW.set(k, out);
+  return out;
+}
+
+/** Un tentativo di spot multiway: null se qualcuno folda o rilancia dove non deve. */
+function tentativoMW(rng, filtro, forzaCall) {
+  const voci = CONFIG_MULTIWAY
+    .filter((c) => !filtro.heroPos || c.apre === filtro.heroPos || c.chiamano.includes(filtro.heroPos))
+    .map((c) => [c, c.peso]);
+  if (!voci.length) return null;
+  let pre = null, cfg = null;
+  for (let i = 0; i < 10 && !pre; i++) { cfg = pescaPesata(voci, rng); pre = preparaPreflopMW(cfg); }
+  if (!pre) return null;
+
+  let heroPos;
+  if (filtro.heroPos) heroPos = filtro.heroPos;
+  else if (filtro.ruolo === 'aggressore') heroPos = cfg.apre;
+  else if (filtro.ruolo === 'difensore') heroPos = cfg.chiamano[Math.floor(rng() * cfg.chiamano.length)];
+  else heroPos = pre.posizioni[Math.floor(rng() * pre.posizioni.length)];
+  if (filtro.ruolo === 'aggressore' && heroPos !== cfg.apre) return null;
+  if (filtro.ruolo === 'difensore' && heroPos === cfg.apre) return null;
+  const strada = filtro.strada || (rng() < 0.75 ? 'flop' : 'turn');
+  const strade = ['flop', 'turn', 'river'];
+  const fino = strade.indexOf(strada);
+  if (fino < 0) return null;
+
+  // carte: prima l'eroe, poi gli altri senza carte in comune
+  const ordine = pre.posizioni;
+  const mani = {};
+  const morte = [];
+  for (const pos of [heroPos, ...ordine.filter((p) => p !== heroPos)]) {
+    const c = pescaCombo(pre.range[pos], morte, rng);
+    if (!c) return null;
+    mani[pos] = c;
+    morte.push(...c);
+  }
+  const mazzo = mescola(nuovoMazzo().filter((c) => !morte.includes(c)), rng);
+  const tutteBoard = mazzo.slice(0, 5);
+
+  const G = {};
+  for (const pos of ordine) {
+    G[pos] = { pos, mie: mani[pos], range: pre.range[pos], stack: pre.stack, puntata: 0, giaAgito: false, haAgito: false, inGioco: true };
+  }
+  let piatto = pre.pot;
+  const storia = pre.storia.slice();
+  const frasi = [pre.frase];
+  const n = ordine.length;
+
+  for (let i = 0; i <= fino; i++) {
+    const st = strade[i];
+    const board = tutteBoard.slice(0, 3 + i);
+    const nuove = i === 0 ? board : [board[board.length - 1]];
+    storia.push(NOME_STRADA[st] + ': ' + nuove.map(cartaBella).join(' '));
+    let eventi = [];
+    const intestazione = NOME_STRADA[st] + ' ' + nuove.map(cartaBella).join('');
+    for (const pos of ordine) Object.assign(G[pos], { puntata: 0, giaAgito: false, haAgito: false });
+    let chiPunta = null;
+    const ultima = i === fino;
+
+    const sitDi = (pos) => sitMultiway({
+      heroPos: pos,
+      board,
+      strada: st,
+      giocatori: ordine.map((q) => ({ ...G[q], mie: q === pos ? G[q].mie : undefined })),
+      piatto,
+      aggressore: pre.aggressore,
+      tipoPiatto: 'singolo',
+      chiPunta,
+    });
+    const massimo = () => Math.max(...ordine.map((q) => G[q].puntata));
+    const deveAgire = (q) => G[q].inGioco && (!G[q].haAgito || G[q].puntata < massimo());
+    const metti = (q, x) => {
+      const y = Math.min(x, G[q].stack);
+      G[q].stack = Math.round((G[q].stack - y) * 100) / 100;
+      G[q].puntata = Math.round((G[q].puntata + y) * 100) / 100;
+      piatto = Math.round((piatto + y) * 100) / 100;
+    };
+    const salva = () => ({
+      G: Object.fromEntries(ordine.map((q) => [q, { ...G[q] }])),
+      piatto, chiPunta, nStoria: storia.length, eventi: eventi.slice(),
+    });
+    const ripristina = (s) => {
+      for (const q of ordine) Object.assign(G[q], s.G[q]);
+      piatto = s.piatto; chiPunta = s.chiPunta; storia.length = s.nStoria; eventi = s.eventi;
+    };
+
+    let idx = 0;
+    let fotografia = null; // stato prima del check "di prova" dell'eroe
+    let sitFinale = null;
+    for (let guardia = 0; guardia < 40 && !sitFinale; guardia++) {
+      let q = null;
+      for (let k = 0; k < n; k++) {
+        const c = ordine[(idx + k) % n];
+        if (deveAgire(c)) { q = c; idx = (idx + k) % n; break; }
+      }
+      if (q === null) {
+        // strada finita: se l'eroe aveva fatto check di prova e nessuno ha puntato, si torna lì
+        if (ultima && fotografia) { ripristina(fotografia); sitFinale = sitDi(heroPos); }
+        break;
+      }
+      const sit = sitDi(q);
+      if (ultima && q === heroPos) {
+        if (sit.daPagare > 0 || fotografia) { sitFinale = sit; break; }
+        const sH = strategiaMultiway(sit, { veloce: true, rng });
+        if (rng() < 0.5 || sH.freq.check < 0.15) { sitFinale = sit; break; }
+        // l'eroe fa check e vediamo se qualcuno punta dopo di lui
+        fotografia = salva();
+        G[q].range = restringiRangeMultiway(G[q].range, board, sit, 'check');
+        G[q].haAgito = true; G[q].giaAgito = true;
+        storia.push(testoAzione(q, 'check', 0));
+        eventi.push(fraseAzione(q, 'check', 0));
+        idx = (idx + 1) % n;
+        continue;
+      }
+      const s = strategiaMultiway(sit, { veloce: true, rng });
+      const escluse = sit.daPagare > 0 ? ['allin', 'raise'] : ['allin'];
+      let id = pescaAzione(s.freq, rng, escluse);
+      if (id === null) id = sit.daPagare > 0 ? 'call' : 'check';
+      if (sit.daPagare > 0 && id === 'fold') {
+        if (!forzaCall) return null; // resterebbero in due: tentativo scartato
+        id = 'call';
+      }
+      G[q].range = restringiRangeMultiway(G[q].range, board, sit, id);
+      G[q].haAgito = true; G[q].giaAgito = true;
+      let importo = 0;
+      if (id === 'call') {
+        importo = sit.daPagare;
+        metti(q, importo);
+      } else if (id !== 'check') {
+        const az = s.azioni.find((a) => a.id === id);
+        importo = az ? az.importo : Math.round(sit.pot * 0.33 * 10) / 10;
+        metti(q, importo);
+        for (const o of ordine) if (o !== q) G[o].haAgito = false;
+        chiPunta = q;
+      }
+      storia.push(testoAzione(q, id, importo));
+      eventi.push(fraseAzione(q, id, importo));
+      idx = (idx + 1) % n;
+    }
+
+    if (ultima) {
+      if (!sitFinale) return null;
+      const frase = intestazione + (eventi.length ? ': ' + eventi.join(', ') + '.' : '.') + ' Tocca a te (' + heroPos + ').';
+      frasi.push(frase);
+      const villainPos = sitFinale.daPagare > 0 ? sitFinale.chiPunta : null;
+      const maniAvversari = {};
+      for (const q of ordine) if (q !== heroPos) maniAvversari[q] = mani[q].slice();
+      return {
+        sit: sitFinale,
+        descrizione: frasi.join(' '),
+        storia,
+        heroPos,
+        villainPos,
+        strada: st,
+        tipoPiatto: 'singolo',
+        manoVillain: villainPos ? mani[villainPos].slice() : null,
+        maniAvversari,
+        posizioniInGioco: ordine.slice(),
+        numeroGiocatori: ordine.length,
+      };
+    }
+    frasi.push(intestazione + ': ' + eventi.join(', ') + '.');
+    if (G[heroPos].stack <= 0.5) return null;
+  }
+  return null;
+}
+
+/**
+ * Uno spot MULTIWAY (piatto a tre) pronto per l'interfaccia, stessa forma di generaSpotPostflop
+ * più sit.avversari, villainPos (l'ultimo che ha puntato, o null), posizioniInGioco,
+ * maniAvversari e numeroGiocatori.
+ * filtro: { strada?: 'flop'|'turn'|'river', ruolo?: 'aggressore'|'difensore', heroPos? }
+ */
+export function generaSpotMultiway(rng = Math.random, filtro = {}) {
+  filtro = filtro || {};
+  let ripiego = null;
+  for (let t = 0; t < 60; t++) {
+    const spot = tentativoMW(rng, filtro, t >= 30);
+    if (!spot) continue;
+    const s = strategiaMultiway(spot.sit, { veloce: true, rng });
+    const max = Math.max(...Object.values(s.freq));
+    if (max >= 0.97 && t < 45 && rng() < 0.7) { ripiego = ripiego || spot; continue; }
+    return spot;
+  }
+  if (ripiego) return ripiego;
+  for (let t = 0; t < 50; t++) {
+    const spot = tentativoMW(rng, { ...filtro, strada: filtro.strada || 'flop' }, true);
+    if (spot) return spot;
+  }
+  throw new Error('Impossibile generare uno spot multiway');
 }
