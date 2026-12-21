@@ -1,6 +1,6 @@
 // Genera gli spot di allenamento preflop: sceglie la situazione e una mano "interessante"
 // (più spesso quelle al bordo del range o miste, ma anche qualche mano facile).
-import { strategia, rangeDopo, spotValidi, descriviSpot, nomeAzione } from '../motore/range.js';
+import { strategia, rangeArrivo, spotValidi, descriviSpot, nomeAzione } from '../motore/range.js';
 import { spiegaPreflop } from './spiegazioni.js';
 import { comboACaso, vicini, numeroCombo, TUTTE_LE_MANI } from '../motore/carte.js';
 
@@ -10,6 +10,8 @@ export const TIPI = {
   vsOpen: 'Contro apertura',
   vs3bet: 'Contro 3bet',
   vs4bet: 'Contro 4bet',
+  squeeze: 'Squeeze',
+  vsSqueeze: 'Contro squeeze',
 };
 
 function azioneMigliore(f) {
@@ -34,14 +36,12 @@ export function strategiaCache(spot) {
 }
 
 export function chiaveSpot(spot) {
-  return [spot.tipo, spot.hero, spot.villain || ''].join('-');
+  return [spot.tipo, spot.hero, spot.villain || '', spot.caller || '', spot.altro || '', spot.ruolo || ''].join('-');
 }
 
 // il range con cui hero arriva a questo spot (per vs3bet: le mani con cui ha aperto, ecc.)
 export function rangeDiArrivo(spot) {
-  if (spot.tipo === 'vs3bet') return rangeDopo({ tipo: 'rfi', hero: spot.hero }, 'raise');
-  if (spot.tipo === 'vs4bet') return rangeDopo({ tipo: 'vsOpen', hero: spot.hero, villain: spot.villain }, 'raise');
-  return null;
+  return rangeArrivo(spot);
 }
 
 export function generaSpotPreflop({ tipo = 'tutti', posizione = 'tutte', rng = Math.random } = {}) {
@@ -50,8 +50,11 @@ export function generaSpotPreflop({ tipo = 'tutti', posizione = 'tutte', rng = M
   if (posizione !== 'tutte') spots = spots.filter((s) => s.hero === posizione);
   if (!spots.length) spots = spotValidi();
   // le aperture e le difese contro apertura sono le più frequenti al tavolo
-  const pesoTipo = { rfi: 3, vsOpen: 3, vs3bet: 2, vs4bet: 1 };
-  const pesi = spots.map((s) => pesoTipo[s.tipo] / (s.tipo === 'rfi' ? 1 : 3));
+  const pesoTipo = { rfi: 3, vsOpen: 3, vs3bet: 2, vs4bet: 1, squeeze: 1.5, vsSqueeze: 0.7 };
+  // ogni tipo pesa per quanto è frequente al tavolo, diviso fra i suoi spot
+  const quanti = {};
+  for (const s of spots) quanti[s.tipo] = (quanti[s.tipo] || 0) + 1;
+  const pesi = spots.map((s) => (pesoTipo[s.tipo] ?? 1) / quanti[s.tipo]);
   const spot = { ...pesca(spots, pesi, rng) };
 
   const strat = strategiaCache(spot);

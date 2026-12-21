@@ -29,7 +29,7 @@ const FILE = [
   './src/allenamento/preflop.js',
   './src/ui/vista.js',
   './src/allenamento/spiegazioni.js',
-  './src/allenamento/river.js',
+  './src/allenamento/solver.js',
   './src/traguardi.js',
   './src/solver/river.js',
   './src/solver/worker.js',

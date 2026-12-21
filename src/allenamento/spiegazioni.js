@@ -2,7 +2,7 @@
 // Niente DOM: gira anche in Node.
 //
 // spiegaPreflop(spot, mano, freq)
-//   spot: { tipo: 'rfi'|'vsOpen'|'vs3bet'|'vs4bet', hero, villain }
+//   spot: { tipo: 'rfi'|'vsOpen'|'vs3bet'|'vs4bet'|'squeeze'|'vsSqueeze', hero, villain, caller?, altro?, ruolo? }
 //   mano: notazione a 169 ('AKs', 'QQ', 'T9o')
 //   freq: { fold, call, raise } (raise = apertura / 3bet / 4bet / all-in secondo il tipo)
 
@@ -114,11 +114,11 @@ const pc = (x) => Math.round(x * 100) + '%';
 function verbo(tipo, azione) {
   if (azione === 'fold') return 'folda';
   if (azione === 'call') return 'chiama';
-  return { rfi: 'apre', vsOpen: 'fa 3bet', vs3bet: 'fa 4bet', vs4bet: 'va all-in' }[tipo] || 'rilancia';
+  return { rfi: 'apre', vsOpen: 'fa 3bet', vs3bet: 'fa 4bet', vs4bet: 'va all-in', squeeze: 'fa squeeze', vsSqueeze: 'fa 4bet' }[tipo] || 'rilancia';
 }
 
 function nomeRilancio(tipo) {
-  return { rfi: "l'apertura", vsOpen: 'il 3bet', vs3bet: 'la 4bet', vs4bet: "l'all-in" }[tipo] || 'il rilancio';
+  return { rfi: "l'apertura", vsOpen: 'il 3bet', vs3bet: 'la 4bet', vs4bet: "l'all-in", squeeze: 'lo squeeze', vsSqueeze: 'la 4bet' }[tipo] || 'il rilancio';
 }
 
 // --- Motivi: la frase principale -------------------------------------------
@@ -399,6 +399,83 @@ function motivoVs4bet(x) {
   ] };
 }
 
+// Apertura + un call, tocca a te: squeeze, overcall o fold
+function motivoSqueeze(x) {
+  const { mano, c, hero, villain, caller, best } = x;
+  if (best === 'raise') {
+    if (c.premium || c.forte) return { tema: 'valore', varianti: [
+      `Con ${mano} lo squeeze è per valore: ci sono già due giocatori nel piatto e vuoi farli pagare adesso.`,
+      `${mano} contro apertura e call si rilancia forte: il caller ${il(caller)} ha un range limitato e spesso paga con mani peggiori.`,
+    ] };
+    if (c.bluffAsso || c.hi === 14) return { tema: 'blocker', varianti: [
+      `Squeeze bluff con ${mano}: l'asso blocca AA/AK e il caller, che non ha rilanciato, raramente ha una mano per continuare.`,
+      `Il caller ${il(caller)} ha un range "capped" (senza le mani migliori): ${mano} con l'asso bloccante è uno squeeze bluff ideale.`,
+    ] };
+    return { tema: 'bluff', varianti: [
+      `Squeeze come bluff: ${il(villain)} deve temere anche il caller dietro, e chi ha solo chiamato folda spesso.`,
+      `${mano} fa squeeze perché il piatto è già ricco e due giocatori che foldano ti regalano tutto.`,
+    ] };
+  }
+  if (best === 'call') {
+    if (hero === 'BB') return { tema: 'bb', varianti: [
+      `Dal BB chiudi l'azione con un prezzo ottimo: con ${mano} si entra nel piatto a tre senza rischiare rilanci dietro.`,
+      `Con 1bb già dentro e nessuno dietro, ${mano} dal BB vede il flop multiway: il prezzo compensa la posizione.`,
+    ] };
+    if (c.coppia) return { tema: 'set', varianti: [
+      `${mano} fa overcall per il set: in un piatto a tre, quando lo trovi, i soldi da vincere sono tanti.`,
+      `Le coppie giocano benissimo multiway: si entra a buon prezzo e si spera nel set.`,
+    ] };
+    if (c.suited) return { tema: 'multiway', varianti: [
+      `${mano} è una mano da piatti a più giocatori: colore e scale si fanno pagare quando c'è più gente.`,
+      `Multiway vincono le mani che fanno punti grossi: ${mano} suited si entra con l'overcall.`,
+    ] };
+    return { tema: 'multiway', varianti: [
+      `${mano} è troppo buona per foldare ma non abbastanza per lo squeeze: l'overcall tiene il piatto piccolo.`,
+    ] };
+  }
+  if (hero === 'SB') return { tema: 'sb', varianti: [
+    `Dallo SB, con due giocatori già dentro e il BB dietro, ${mano} non ha una strada buona: o squeeze o fold, e qui fold.`,
+  ] };
+  if (c.offsuit) return { tema: 'dominata', varianti: [
+    `Contro apertura e call ${mano} offsuit è spesso dominata e gioca male in un piatto a tre: fold.`,
+    `${mano} va bene contro un giocatore solo, ma con due avversari le carte alte offsuit perdono valore.`,
+  ] };
+  return { tema: 'generico', varianti: [
+    `Con due giocatori già nel piatto servono mani più forti: ${mano} qui si lascia.`,
+    `${mano} non ha abbastanza per lo squeeze e fuori dal BB l'overcall non paga: fold.`,
+  ] };
+}
+
+// Hai aperto o chiamato, e qualcuno ha fatto squeeze
+function motivoVsSqueeze(x) {
+  const { mano, c, villain, best, ruolo } = x;
+  const caller = ruolo === 'caller';
+  if (best === 'raise') {
+    if (c.premium) return { tema: 'valore', varianti: [
+      `Contro lo squeeze ${mano} mette la 4bet per valore: il piatto è già grosso e vuoi giocarlo tutto adesso.`,
+    ] };
+    return { tema: 'blocker', varianti: [
+      `4bet bluff contro lo squeeze: ${mano} blocca le mani forti ${di(villain)}, che squeeza spesso anche leggero.`,
+    ] };
+  }
+  if (best === 'call') {
+    if (c.coppia) return { tema: 'set', varianti: [
+      `${mano} chiama lo squeeze: il piatto è già ricco e il set si fa pagare.`,
+    ] };
+    return { tema: 'posizione', varianti: [
+      `${mano} è troppo forte per foldare contro lo squeeze, ma la 4bet farebbe scappare i bluff: si chiama.`,
+    ] };
+  }
+  if (caller) return { tema: 'capped', varianti: [
+    `Hai solo chiamato, quindi il tuo range non ha le mani migliori: contro lo squeeze ${mano} si folda quasi sempre.`,
+    `Da caller sei la parte debole del piatto: lo squeeze ${di(villain)} ti mette in mezzo e ${mano} non regge.`,
+  ] };
+  return { tema: 'generico', varianti: [
+    `Lo squeeze ${di(villain)} arriva con un altro giocatore ancora dentro: ${mano} non ha abbastanza per continuare.`,
+    `Contro uno squeeze servono mani forti: ${mano} andava bene per aprire, non per questo piatto.`,
+  ] };
+}
+
 // --- Frase di contesto (solo per mani pure) --------------------------------
 function contesto(x, tema) {
   const { tipo, hero, villain, ip } = x;
@@ -434,6 +511,11 @@ function contesto(x, tema) {
       ? [`Il vantaggio è che giochi il resto della mano in posizione.`]
       : [`E ricorda che dopo il flop parli per primo: fuori posizione si chiama meno.`];
   }
+  if (tipo === 'squeeze') {
+    if (tema === 'bb' || tema === 'sb') return null;
+    return [`Lo squeeze è più stretto di un 3bet normale: con due giocatori nel piatto c'è più valore in giro.`];
+  }
+  if (tipo === 'vsSqueeze') return null;
   if (tipo === 'vs4bet') {
     if (tema === 'stack') return null;
     return [`A 100bb dopo una 4bet resta circa metà stack dietro: ogni decisione qui è quasi un all-in.`];
@@ -487,9 +569,12 @@ export function spiegaPreflop(spot, mano, freq) {
   const ip = (ORDINE_POST[hero] ?? 0) > (ORDINE_POST[villain] ?? 0);
   const h = hash(nomeMano + '|' + tipo + '|' + hero + '|' + villain);
 
-  const x = { mano: nomeMano, c, tipo, hero, villain, best, ip };
+  const ruolo = spot?.ruolo || (tipo === 'vsSqueeze' && spot?.altro && (ORDINE_PRE[spot.altro] ?? 0) < (ORDINE_PRE[hero] ?? 0) ? 'caller' : 'apritore');
+  const x = { mano: nomeMano, c, tipo, hero, villain, best, ip, caller: spot?.caller, altro: spot?.altro, ruolo };
   let m;
-  if (tipo === 'vsOpen') m = motivoVsOpen(x);
+  if (tipo === 'squeeze') m = motivoSqueeze(x);
+  else if (tipo === 'vsSqueeze') m = motivoVsSqueeze(x);
+  else if (tipo === 'vsOpen') m = motivoVsOpen(x);
   else if (tipo === 'vs3bet') m = motivoVs3bet(x);
   else if (tipo === 'vs4bet') m = motivoVs4bet(x);
   else m = motivoRfi(x);

@@ -1,19 +1,20 @@
 // GTO Trainer: schermate e flusso dell'allenamento.
 import * as P from './progressi.js';
 import { generaSpotPreflop, creaSpot, strategiaCache, rangeDiArrivo, TIPI } from './allenamento/preflop.js';
-import { tavolo, postiPreflop, barreFreq, griglia, legenda, carta, testoBoard, fmtBB } from './ui/vista.js';
+import { tavolo, postiPreflop, barreFreq, griglia, legenda, carta, testoBoard, fmtBB, nomeRilancio } from './ui/vista.js';
 import { POSIZIONI, spotValidi, descriviSpot, rangeDopo, percentuale } from './motore/range.js';
 import { strategiaPostflop, generaSpotPostflop, texture } from './postflop/strategia.js';
 import { nuovaMano, avanza, agisciHero, riepilogo } from './mano/simula.js';
 import { registraPWA, preparaInstallazione } from './pwa.js';
-import { risolviPerHero, spiegaSoluzione } from './allenamento/river.js';
+import { risolviPerHero, spiegaSoluzione } from './allenamento/solver.js';
 import { spiegaPreflop } from './allenamento/spiegazioni.js';
 import { TRAGUARDI } from './traguardi.js';
 
 const app = document.getElementById('app');
 const S = {
   schermata: 'home',
-  filtri: { preflop: { tipo: 'tutti', posizione: 'tutte' }, postflop: { strada: 'tutte', ruolo: 'tutti' }, mano: { posizione: 'tutte' } },
+  filtri: { preflop: { tipo: 'tutti', posizione: 'tutte' }, postflop: { strada: 'tutte', ruolo: 'tutti' }, mano: { posizione: 'tutte' }, casuale: { preflop: 'si', postflop: 'si', mano: 'si' } },
+  casuale: false, // modalità casuale: pesca da tutte e tre le modalità
   corrente: null, // spot in gioco
   risposta: null, // esito dell'ultima scelta
   mostraGriglia: false,
@@ -59,6 +60,7 @@ function vai(schermata, extra = {}) {
 }
 
 function disegna() {
+  if (S.schermata === 'home' && P.profiloAttivo()?.nuovo) S.schermata = 'benvenuto';
   const f = SCHERMATE[S.schermata] || SCHERMATE.home;
   app.innerHTML = f() + (S.popup ? popupHtml() : '');
   if (S.schermata === 'home') {
@@ -86,7 +88,11 @@ function home() {
   const elo = P.eloMedio();
   const oggi = P.decisioniOggi();
   const ob = Math.min(1, oggi / P.OBIETTIVO_GIORNO);
+  const prof = P.profiloAttivo();
+  const tot = d.partite.preflop + d.partite.postflop + d.partite.mano;
+  const serveBackup = tot >= 150 && (!prof.ultimoBackup || Date.now() - prof.ultimoBackup > 14 * 86400000);
   return `<main class="home">
+    <button class="chi-sono" data-a="vai" data-s="profilo"><span class="avatar">${prof.avatar}</span><b>${prof.nome}</b><small>Profilo ›</small></button>
     <section class="profilo">
       <div class="livello-tondo"><span>${lv.n}</span></div>
       <div class="profilo-testo">
@@ -103,10 +109,12 @@ function home() {
         <small>🔥 ${d.giorniDiFila || 0} ${d.giorniDiFila === 1 ? 'giorno' : 'giorni'} di fila · serie migliore ${d.serieMigliore}</small>
       </div>
     </section>
+    ${serveBackup ? `<button class="avviso-backup" data-a="vai" data-s="profilo">💾 Hai ${tot} decisioni: salva un backup del profilo, così non le perdi se cambi telefono.</button>` : ''}
     <section class="modi">
       ${modo('preflop', '🂡', 'Preflop', 'Aperture, difese, 3bet e 4bet per posizione', d.elo.preflop)}
       ${modo('postflop', '🃏', 'Postflop', 'Flop, turn e river: c-bet, difese, rilanci', d.elo.postflop)}
       ${modo('mano', '♠', 'Mano completa', 'Una mano intera a 6: gli avversari giocano da soli', d.elo.mano)}
+      ${modo('casuale', '🎲', 'Casuale', 'Situazioni a sorpresa da tutte e tre le modalità', P.eloMedio())}
     </section>
     <section class="altri">
       <button class="riquadro" data-a="ripassa" ${d.errori.length ? '' : 'disabled'}>📚 Ripassa errori <small class="${d.errori.length ? '' : 'zero'}">${d.errori.length}</small></button>
@@ -161,6 +169,18 @@ function scegliPostflop() {
   </main>`;
 }
 
+function scegliCasuale() {
+  const f = S.filtri.casuale;
+  const voce = (k, n) => chip(`casuale.${k}`, f[k] === 'si' ? 'no' : 'si', `${f[k] === 'si' ? '✓ ' : ''}${n}`, f[k] === 'si');
+  return `${barraSu('Casuale')}
+  <main class="scegli">
+    <h3>Pesca da</h3>
+    <div class="chips">${voce('preflop', 'Preflop')}${voce('postflop', 'Postflop')}${voce('mano', 'Mano completa')}</div>
+    <p class="aiuto">Ogni volta esce una situazione a sorpresa: uno spot preflop, uno spot postflop o una mano intera da giocare fino in fondo, da tutte le posizioni e in tutti i tipi di piatto. Come al tavolo vero, non sai cosa ti arriva. Ogni decisione conta per l'ELO della sua modalità.</p>
+    <button class="grande" data-a="inizia" data-m="casuale">Inizia</button>
+  </main>`;
+}
+
 function scegliMano() {
   const f = S.filtri.mano;
   return `${barraSu('Mano completa')}
@@ -174,6 +194,9 @@ function scegliMano() {
 
 // ------------------------------------------------------------------ allenamento (preflop/postflop/ripasso)
 function nuovoSpot(modo) {
+  if (S.casuale) {
+    return modo === 'preflop' ? spotDaPreflop(generaSpotPreflop({})) : spotDaPostflop(generaSpotPostflop(Math.random, {}));
+  }
   if (modo === 'preflop') {
     const f = S.filtri.preflop;
     return spotDaPreflop(generaSpotPreflop({ tipo: f.tipo, posizione: f.posizione }));
@@ -225,7 +248,7 @@ function spotDaPostflop(g) {
     difficoltaExtra: bonusStrada,
     ripasso: { tipo: 'postflop', gen: g },
   };
-  if (sit.strada === 'river') chiediSolver(c, sit);
+  if (sit.strada === 'river' || sit.strada === 'turn') chiediSolver(c, sit);
   return c;
 }
 
@@ -251,7 +274,7 @@ function spotDaRipasso(r) {
 function allena() {
   const c = S.corrente;
   const r = S.risposta;
-  const modoNome = S.ripasso ? 'Ripasso' : P.MODI[c.modo];
+  const modoNome = S.ripasso ? 'Ripasso' : S.casuale ? `🎲 ${P.MODI[c.modo]}` : P.MODI[c.modo];
   const elo = P.stato().elo[c.modo];
   const sess = S.sessione.n ? `${Math.round((S.sessione.punti / S.sessione.n) * 100)}%` : '–';
   return `${barraSu(modoNome, `<span class="pill">ELO ${elo}</span><span class="pill">🔥${P.stato().serie}</span>`)}
@@ -261,7 +284,7 @@ function allena() {
       ${c.storia?.length ? `<div class="storia">${c.storia.map((x) => `<span>${x}</span>`).join('')}</div>` : ''}
       <p>${c.descrizione}</p>
       ${c.texture ? `<small class="tex">Board: ${c.texture}</small>` : ''}
-      ${c.daSolver ? '<small class="solver">⚡ River risolto dal solver</small>' : ''}
+      ${c.daSolver ? '<small class="solver">⚡ Risolto dal solver</small>' : ''}
     </div>
     ${r ? rispostaHtml(c, r) : c.inAttesa ? attesaHtml(c.azioni) : `<div class="azioni">${c.azioni.map((a) => `<button class="azione az-${a.id}" data-a="scegli" data-id="${a.id}">${a.etichetta}</button>`).join('')}</div>`}
     <div class="sessione">Sessione: ${S.sessione.n} decisioni · precisione ${sess}</div>
@@ -269,7 +292,7 @@ function allena() {
 }
 
 function attesaHtml(azioni) {
-  return `<p class="attesa">Il solver sta calcolando l'equilibrio del river…</p>
+  return `<p class="attesa">Il solver sta calcolando l'equilibrio…</p>
   <div class="azioni">${azioni.map((a) => `<button class="azione az-${a.id}" disabled>${a.etichetta}</button>`).join('')}</div>`;
 }
 
@@ -343,8 +366,28 @@ function popupHtml() {
   return `<div class="velo" data-a="chiudi-popup"><div class="popup"><h3>${S.popup.titolo}</h3>${S.popup.testo}<button class="grande" data-a="chiudi-popup">Ok</button></div></div>`;
 }
 
+const PESI_CASUALE = { preflop: 0.45, postflop: 0.35, mano: 0.2 };
+
+function prossimoCasuale() {
+  const f = S.filtri.casuale;
+  const modi = Object.keys(PESI_CASUALE).filter((m) => f[m] === 'si');
+  const scelti = modi.length ? modi : Object.keys(PESI_CASUALE);
+  const tot = scelti.reduce((a, m) => a + PESI_CASUALE[m], 0);
+  let r = Math.random() * tot;
+  let modo = scelti[scelti.length - 1];
+  for (const m of scelti) { r -= PESI_CASUALE[m]; if (r <= 0) { modo = m; break; } }
+  S.risposta = null;
+  S.mostraGriglia = false;
+  if (modo === 'mano') return iniziaMano();
+  S.corrente = nuovoSpot(modo);
+  S.schermata = 'allena';
+  disegna();
+  window.scrollTo(0, 0);
+}
+
 function avanti() {
   if (S.ripasso) return prossimoRipasso();
+  if (S.casuale) return prossimoCasuale();
   S.corrente = nuovoSpot(S.corrente.modo);
   S.risposta = null;
   S.mostraGriglia = false;
@@ -371,7 +414,7 @@ function prossimoRipasso() {
 
 // ------------------------------------------------------------------ mano completa
 function iniziaMano() {
-  const pos = S.filtri.mano.posizione;
+  const pos = S.casuale ? 'tutte' : S.filtri.mano.posizione;
   S.mano = nuovaMano({ heroPos: pos === 'tutte' ? null : pos });
   S.decisioniMano = [];
   S.passoMano = preparaPasso(avanza(S.mano));
@@ -385,7 +428,7 @@ function iniziaMano() {
 function preparaPasso(p) {
   if (p.tipo !== 'decisione') return p;
   if (p.fase === 'preflop' && p.spot && p.mano) p.spiegazione = spiegaPreflop(p.spot, p.mano, p.freqGTO);
-  if (p.fase === 'river' && p.sit) {
+  if ((p.fase === 'river' || p.fase === 'turn') && p.sit) {
     p.inAttesa = true;
     const etichette = Object.fromEntries(p.azioni.map((a) => [a.id, a.etichetta]));
     risolviPerHero(p.sit, { idAmmessi: p.azioni.map((a) => a.id) }).then((res) => {
@@ -420,13 +463,13 @@ function manoSchermata() {
   const r = S.risposta;
   const azioni = p.azioni;
   const descr = p.fase === 'preflop' ? descriviSpot(p.spot) : `board ${texture(p.board).descrizione}`;
-  return `${barraSu('Mano completa', `<span class="pill">ELO ${P.stato().elo.mano}</span>`)}
+  return `${barraSu(S.casuale ? '🎲 Mano completa' : 'Mano completa', `<span class="pill">ELO ${P.stato().elo.mano}</span>`)}
   <main class="allena">
     ${tavolo({ posti: postiDaTavolo(p), heroPos, board: p.board || [], pot: p.pot, mieCarte: mie })}
     <div class="situazione">
       <div class="storia">${(p.storia || []).slice(-8).map((x) => `<span>${x}</span>`).join('')}</div>
       <p><b>${nomeFase(p.fase)}</b>${descr ? ' · ' + descr : ''}</p>
-      ${p.daSolver ? '<small class="solver">⚡ River risolto dal solver</small>' : ''}
+      ${p.daSolver ? '<small class="solver">⚡ Risolto dal solver</small>' : ''}
     </div>
     ${r ? `<div class="risposta es-${P.ESITI[r.esito].colore}">
         <div class="esito-riga"><span class="esito">${P.ESITI[r.esito].nome}</span><span class="premi">+${r.xp} XP · ELO ${r.deltaElo >= 0 ? '+' : ''}${r.deltaElo}</span></div>
@@ -455,6 +498,8 @@ function scegliMano2(id) {
   r.scelta = id;
   S.risposta = r;
   S.sceltaMano = id;
+  S.sessione.n++;
+  S.sessione.punti += r.punteggio;
   const et = (k) => p.azioni.find((a) => a.id === k)?.etichetta || k;
   S.decisioniMano.push({ fase: p.fase, scelta: id, etichettaScelta: et(id), migliore: r.migliore, etichettaMigliore: et(r.migliore), freqScelta: r.fScelta, freqMigliore: r.fMax, freqGTO: { ...p.freqGTO } });
   feedback(r);
@@ -501,7 +546,7 @@ function fineManoHtml(p, heroPos, mie) {
       <ul class="decisioni">${rie.decisioni.map((d) => `<li class="es-${esitoDi(d)}">${nomeFase(d.fase)}: ${d.etichettaScelta} <small>(GTO ${Math.round(d.freqScelta * 100)}%${d.scelta !== d.migliore ? ` · preferisce ${d.etichettaMigliore} ${Math.round(d.freqMigliore * 100)}%` : ''})</small></li>`).join('')}</ul>`
       : '<p class="aiuto">Non hai dovuto decidere niente: la mano è finita prima che toccasse a te.</p>'}
       <div class="storia lunga">${(p.storia || []).map((x) => `<span>${x}</span>`).join('')}</div>
-      <button class="grande" data-a="inizia" data-m="mano">Nuova mano</button>
+      ${S.casuale ? '<button class="grande" data-a="avanti">Avanti</button>' : '<button class="grande" data-a="inizia" data-m="mano">Nuova mano</button>'}
     </div>
   </main>`;
 }
@@ -510,13 +555,19 @@ function fineManoHtml(p, heroPos, mie) {
 function rangeSchermata() {
   const v = S.rangeVista;
   const tutti = spotValidi();
-  const tipi = ['rfi', 'vsOpen', 'vs3bet', 'vs4bet'];
+  const tipi = ['rfi', 'vsOpen', 'vs3bet', 'vs4bet', 'squeeze', 'vsSqueeze'];
   const heroPossibili = [...new Set(tutti.filter((s) => s.tipo === v.tipo).map((s) => s.hero))];
   if (!heroPossibili.includes(v.hero)) v.hero = heroPossibili[0];
-  const villainPossibili = tutti.filter((s) => s.tipo === v.tipo && s.hero === v.hero).map((s) => s.villain).filter(Boolean);
-  if (v.tipo === 'rfi') v.villain = null;
-  else if (!villainPossibili.includes(v.villain)) v.villain = villainPossibili[0];
-  const spot = v.tipo === 'rfi' ? { tipo: 'rfi', hero: v.hero } : { tipo: v.tipo, hero: v.hero, villain: v.villain };
+  // le situazioni possibili per questo tipo e questa posizione (avversari diversi)
+  const situazioni = tutti.filter((s) => s.tipo === v.tipo && s.hero === v.hero);
+  const chiaveSit = (s) => [s.villain, s.caller, s.altro, s.ruolo].filter(Boolean).join('-');
+  if (!situazioni.some((s) => chiaveSit(s) === v.villain)) v.villain = situazioni[0] ? chiaveSit(situazioni[0]) : null;
+  const spot = situazioni.find((s) => chiaveSit(s) === v.villain) || situazioni[0];
+  const nomeSit = (s) => {
+    if (s.tipo === 'squeeze') return `${s.villain} apre, ${s.caller} chiama`;
+    if (s.tipo === 'vsSqueeze') return (s.ruolo || 'apritore') === 'apritore' ? `apri, ${s.altro} chiama, ${s.villain} squeeza` : `${s.altro} apre, chiami, ${s.villain} squeeza`;
+    return s.villain;
+  };
   const strat = strategiaCache(spot);
   const pct = (az) => percentuale(rangeDopo(spot, az)).toFixed(1);
   return `${barraSu('Tabelle range')}
@@ -524,11 +575,11 @@ function rangeSchermata() {
     <div class="chips">${tipi.map((t) => chip('range.tipo', t, TIPI[t], v.tipo === t)).join('')}</div>
     <h3>Tu sei</h3>
     <div class="chips">${heroPossibili.map((p) => chip('range.hero', p, p, v.hero === p)).join('')}</div>
-    ${v.tipo !== 'rfi' ? `<h3>${v.tipo === 'vsOpen' ? 'Chi apre' : v.tipo === 'vs3bet' ? 'Chi fa 3bet' : 'Chi fa 4bet'}</h3><div class="chips">${villainPossibili.map((p) => chip('range.villain', p, p, v.villain === p)).join('')}</div>` : ''}
+    ${v.tipo !== 'rfi' ? `<h3>${{ vsOpen: 'Chi apre', vs3bet: 'Chi fa 3bet', vs4bet: 'Chi fa 4bet' }[v.tipo] || 'Situazione'}</h3><div class="chips">${situazioni.map((s) => chip('range.villain', chiaveSit(s), nomeSit(s), v.villain === chiaveSit(s))).join('')}</div>` : ''}
     <p class="aiuto">${descriviSpot(spot)}</p>
     ${legenda(spot)}
     ${griglia(strat.freq, null, rangeDiArrivo(spot))}
-    <p class="aiuto">${strat.azioni.filter((a) => a !== 'fold').map((a) => `${a === 'raise' ? (v.tipo === 'rfi' ? 'Rilancio' : v.tipo === 'vsOpen' ? '3bet' : v.tipo === 'vs3bet' ? '4bet' : 'All-in') : 'Call'}: ${pct(a)}%`).join(' · ')} delle mani</p>
+    <p class="aiuto">${strat.azioni.filter((a) => a !== 'fold').map((a) => `${a === 'raise' ? nomeRilancio(v.tipo) : v.tipo === 'squeeze' ? 'Overcall' : 'Call'}: ${pct(a)}%`).join(' · ')} delle mani</p>
   </main>`;
 }
 
@@ -572,7 +623,8 @@ function impostazioni() {
     <p class="aiuto"><b>Perfetto</b>: hai scelto l'azione che il GTO fa più spesso. <b>Corretto</b>: un'azione che il GTO fa spesso (mix). <b>Impreciso</b>: la fa raramente. <b>Errore</b>: quasi mai.<br>
     L'<b>ELO</b> parte da 1000 per ogni modalità: sale se indovini gli spot difficili (mani al bordo del range, spot dove sbagliare è facile, turn e river) e scende se sbagli quelli facili. Le mani miste perdonano: un'azione giocata spesso dal GTO conta come corretta, anche se non è la sua preferita. Per riferimento, chi clicca a caso finisce intorno a 750-800, chi gioca sempre l'azione preferita dal GTO supera 1500. Gli <b>XP</b> non scendono mai: crescono con le decisioni, di più se sono difficili e se sei in serie.</p>
     <h3>Dati</h3>
-    <button class="sottile pericolo" data-a="azzera">Azzera tutti i progressi</button>
+    <button class="sottile" data-a="vai" data-s="profilo">Profili e backup</button><br>
+    <button class="sottile pericolo" data-a="azzera">Azzera i progressi di questo profilo</button>
   </main>`;
 }
 
@@ -581,13 +633,116 @@ const SCHERMATE = {
   'scegli-preflop': scegliPreflop,
   'scegli-postflop': scegliPostflop,
   'scegli-mano': scegliMano,
+  'scegli-casuale': scegliCasuale,
   allena,
   mano: manoSchermata,
   range: rangeSchermata,
   statistiche,
   impostazioni,
   traguardi: traguardiSchermata,
+  profilo: profiloSchermata,
+  benvenuto,
 };
+
+function avatarScelta(attuale) {
+  return `<div class="avatar-griglia">${P.AVATAR.map((a) => `<button class="avatar-op${a === attuale ? ' on' : ''}" data-a="avatar" data-v="${a}">${a}</button>`).join('')}</div>`;
+}
+
+function benvenuto() {
+  const prof = P.profiloAttivo();
+  return `<main class="scegli benvenuto">
+    <h1>GTO Trainer</h1>
+    <p class="aiuto">Allenati a giocare come la teoria dei giochi: scegli, guarda cosa fa il GTO, sali di livello.</p>
+    <h3>Come ti chiami?</h3>
+    <input class="campo" id="nome-profilo" maxlength="24" value="${S.nomeBozza ?? (prof.nome === 'Giocatore' ? '' : prof.nome)}" placeholder="Il tuo nome al tavolo" autocomplete="nickname">
+    <h3>Scegli un avatar</h3>
+    ${avatarScelta(S.avatarScelto || prof.avatar)}
+    <button class="grande" data-a="salva-profilo">Inizia</button>
+    <button class="sottile" data-a="importa">Ho già un backup: caricalo</button>
+    <input type="file" id="file-backup" accept=".json,application/json" hidden>
+  </main>`;
+}
+
+function profiloSchermata() {
+  const prof = P.profiloAttivo();
+  const elenco = P.elencoProfili();
+  const fmtData = (t) => (t ? new Date(t).toLocaleDateString('it-IT') : 'mai');
+  return `${barraSu('Profilo')}
+  <main class="scegli">
+    <div class="profilo-grande"><span class="avatar">${S.avatarScelto || prof.avatar}</span>
+      <input class="campo" id="nome-profilo" maxlength="24" value="${S.nomeBozza ?? prof.nome}"></div>
+    ${avatarScelta(S.avatarScelto || prof.avatar)}
+    <button class="grande" data-a="salva-profilo">Salva nome e avatar</button>
+
+    <h3>Backup dei progressi</h3>
+    <p class="aiuto">I progressi si salvano da soli su questo dispositivo. Per non perderli (cambio telefono, pulizia del browser) o per portarli dal PC al telefono, salva un file di backup e caricalo dall'altra parte. Ultimo backup: <b>${fmtData(prof.ultimoBackup)}</b>.</p>
+    <div class="due">
+      <button class="riquadro" data-a="esporta">💾 Salva backup</button>
+      <button class="riquadro" data-a="importa">📂 Carica backup</button>
+    </div>
+    <input type="file" id="file-backup" accept=".json,application/json" hidden>
+    <p class="aiuto">${S.persistente ? '✅ Il browser ha promesso di non cancellare i dati di questa app.' : 'Su iPhone, finché l\'app non è installata nella schermata Home, Safari può cancellare i dati dei siti che non apri da 7 giorni: installala o salva un backup.'}</p>
+
+    <h3>Profili su questo dispositivo</h3>
+    <ul class="profili">${elenco.map((p) => {
+      const r = P.riassuntoProfilo(P.datiDi(p.id));
+      return `<li class="${p.id === prof.id ? 'attivo' : ''}">
+        <span class="avatar">${p.avatar}</span>
+        <span class="pr-testo"><b>${p.nome}</b><small>Livello ${r.livello} · ${r.decisioni} decisioni</small></span>
+        ${p.id === prof.id ? '<small>in uso</small>' : `<button class="chip" data-a="usa-profilo" data-id="${p.id}">Usa</button>`}
+        ${elenco.length > 1 ? `<button class="chip pericolo" data-a="elimina-profilo" data-id="${p.id}" aria-label="Elimina">✕</button>` : ''}
+      </li>`;
+    }).join('')}</ul>
+    <button class="sottile" data-a="nuovo-profilo">+ Nuovo profilo (per un amico, o per ricominciare da zero)</button>
+  </main>`;
+}
+
+async function esporta() {
+  const testo = P.esportaProfilo();
+  const prof = P.profiloAttivo();
+  const giorno = new Date().toISOString().slice(0, 10);
+  const nomeFile = `GTO-Trainer-${prof.nome.replace(/[^\w-]+/g, '_')}-${giorno}.json`;
+  const file = typeof File !== 'undefined' ? new File([testo], nomeFile, { type: 'application/json' }) : null;
+  // sul telefono: menu Condividi (WhatsApp, Drive, File...); altrove: download
+  if (file && navigator.canShare?.({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file], title: 'Backup GTO Trainer' }); avviso('Backup pronto', `Hai condiviso <b>${nomeFile}</b>. Tienilo in un posto sicuro (Drive, File, una chat con te stesso).`); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(new Blob([testo], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nomeFile;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  avviso('Backup salvato', `File <b>${nomeFile}</b> nei download. Per portarlo sul telefono: Profilo → Carica backup.`);
+}
+
+function importa() {
+  const input = document.getElementById('file-backup');
+  input.onchange = async () => {
+    const f = input.files?.[0];
+    if (!f) return;
+    try {
+      const testo = await f.text();
+      const nome = JSON.parse(testo)?.profilo?.nome;
+      const esiste = P.elencoProfili().some((p) => p.nome === nome);
+      const sostituisci = esiste && confirm(`Esiste già un profilo "${nome}" qui. Vuoi sostituirlo con il backup? (Annulla = tienili tutti e due)`);
+      const prof = P.importaProfilo(testo, { sostituisci });
+      S.avatarScelto = null;
+      vai('home');
+      avviso('Backup caricato', `Bentornato, <b>${prof.nome}</b>: livello ${P.livello().n}, ELO ${P.eloMedio()}.`);
+    } catch (e) {
+      avviso('Non riesco a caricarlo', e.message || 'File non valido.');
+    }
+  };
+  input.click();
+}
+
+function avviso(titolo, testo) {
+  S.popup = { titolo, testo: `<p>${testo}</p>` };
+  disegna();
+}
 
 function traguardiSchermata() {
   const d = P.stato();
@@ -616,7 +771,7 @@ app.addEventListener('click', (e) => {
   if (!el || el.disabled) return;
   const a = el.dataset.a;
   if (a === 'chiudi-popup') { if (e.target === el) { S.popup = null; disegna(); } return; }
-  if (a === 'home') return vai('home', { ripasso: false });
+  if (a === 'home') return vai('home', { ripasso: false, casuale: false });
   if (a === 'vai') return vai(el.dataset.s);
   if (a === 'filtro') {
     const [g, k] = el.dataset.g.split('.');
@@ -627,6 +782,12 @@ app.addEventListener('click', (e) => {
   if (a === 'inizia') {
     const m = el.dataset.m;
     S.ripasso = false;
+    if (m === 'casuale') {
+      S.casuale = true;
+      S.sessione = { n: 0, punti: 0 };
+      return prossimoCasuale();
+    }
+    S.casuale = false;
     S.sessione = { n: 0, punti: 0 };
     if (m === 'mano') return iniziaMano();
     S.corrente = nuovoSpot(m);
@@ -638,8 +799,39 @@ app.addEventListener('click', (e) => {
   if (a === 'ripassa') { S.ripasso = true; S.sessione = { n: 0, punti: 0 }; return prossimoRipasso(); }
   if (a === 'scegli-mano') return scegliMano2(el.dataset.id);
   if (a === 'continua-mano') return continuaMano();
+  if (a === 'avatar') {
+    S.avatarScelto = el.dataset.v;
+    S.nomeBozza = document.getElementById('nome-profilo')?.value;
+    return disegna();
+  }
+  if (a === 'salva-profilo') {
+    const nome = document.getElementById('nome-profilo')?.value || '';
+    const eraNuovo = P.profiloAttivo().nuovo;
+    P.modificaProfilo({ nome, avatar: S.avatarScelto });
+    S.avatarScelto = null;
+    S.nomeBozza = undefined;
+    if (eraNuovo) return vai('home');
+    return avviso('Fatto', 'Profilo aggiornato.');
+  }
+  if (a === 'esporta') return esporta();
+  if (a === 'importa') return importa();
+  if (a === 'usa-profilo') { P.cambiaProfilo(el.dataset.id); S.avatarScelto = null; return vai('home'); }
+  if (a === 'nuovo-profilo') {
+    const nome = prompt('Nome del nuovo profilo?');
+    if (nome == null) return;
+    P.creaProfilo(nome.trim() || 'Giocatore', P.AVATAR[Math.floor(Math.random() * P.AVATAR.length)]);
+    return vai('home');
+  }
+  if (a === 'elimina-profilo') {
+    const p = P.elencoProfili().find((x) => x.id === el.dataset.id);
+    if (p && confirm(`Eliminare il profilo "${p.nome}" e tutti i suoi progressi? Non si può annullare (a meno che tu non abbia un backup).`)) {
+      P.eliminaProfilo(p.id);
+      return disegna();
+    }
+    return;
+  }
   if (a === 'azzera') {
-    if (confirm('Vuoi davvero cancellare XP, ELO e statistiche?')) { P.azzera(); vai('home'); }
+    if (confirm(`Vuoi davvero cancellare XP, ELO e statistiche del profilo "${P.profiloAttivo().nome}"?`)) { P.azzera(); vai('home'); }
   }
 });
 
@@ -649,4 +841,5 @@ app.addEventListener('change', (e) => {
 });
 
 registraPWA();
+P.chiediSpazioPersistente().then((ok) => { S.persistente = ok; });
 disegna();

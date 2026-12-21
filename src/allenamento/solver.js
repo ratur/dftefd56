@@ -1,5 +1,6 @@
-// Ponte fra l'interfaccia e il solver del river (che gira in un Web Worker per non bloccare lo schermo).
-// Dato uno spot di river (sit, come lo usa strategiaPostflop), risolve l'equilibrio con i range dei due
+// Ponte fra l'interfaccia e il solver (che gira in un Web Worker per non bloccare lo schermo).
+// River e turn si risolvono dal vivo; il flop arriva dalla libreria pre-risolta (src/solver/libreria.js).
+// Dato uno spot (sit, come lo usa strategiaPostflop), risolve l'equilibrio con i range dei due
 // giocatori e restituisce la strategia per la mano di hero. Se qualcosa non torna, restituisce null e
 // l'app resta sulla strategia approssimata.
 
@@ -42,6 +43,22 @@ export function percorsoDa(sit) {
 
 function parametri(sit) {
   const mie = [sit.mie[0], sit.mie[1]];
+  const allin = sit.stack <= 2 * sit.pot || (sit.daPagare && sit.puntataVillain >= sit.stack - 0.05);
+  if (sit.strada === 'turn') {
+    return {
+      board: sit.board,
+      rangeOOP: sit.inPosizione ? sit.rangeVillain : sit.rangeHero,
+      rangeIP: sit.inPosizione ? sit.rangeHero : sit.rangeVillain,
+      pot: sit.pot,
+      stack: sit.stack,
+      taglie: { turn: { bet: [0.33, 0.75], raise: [3] }, river: { bet: [0.75], raise: [3] }, allin },
+      maxRilanci: 1,
+      iterazioni: 300,
+      tempoMax: 4000,
+      obiettivo: 1,
+      assicura: sit.inPosizione ? { ip: [mie] } : { oop: [mie] },
+    };
+  }
   return {
     board: sit.board,
     rangeOOP: sit.inPosizione ? sit.rangeVillain : sit.rangeHero,
@@ -60,7 +77,8 @@ function parametri(sit) {
 // idAmmessi: se dato (mano completa), tiene solo le azioni che la simulazione permette e rinormalizza
 export function risolviPerHero(sit, { idAmmessi = null, tempoLimite = 9000 } = {}) {
   const w = prendiWorker();
-  if (!w || sit.strada !== 'river' || sit.board?.length !== 5) return Promise.resolve(null);
+  const ok = (sit.strada === 'river' && sit.board?.length === 5) || (sit.strada === 'turn' && sit.board?.length === 4);
+  if (!w || !ok || (sit.avversari && sit.avversari.filter((a) => a.inGioco !== false).length > 1)) return Promise.resolve(null);
   const id = prossimoId++;
   const percorso = percorsoDa(sit);
   return new Promise((risolvi) => {
@@ -78,7 +96,7 @@ export function risolviPerHero(sit, { idAmmessi = null, tempoLimite = 9000 } = {
         if (tot <= 0.001) return risolvi(null);
         freq = Object.fromEntries(azioni.map((a) => [a.id, (freq[a.id] || 0) / tot]));
       }
-      risolvi({ azioni, freq, ev: ris.ev || {}, sfruttabilita: r.sfruttabilita, ms: r.ms });
+      risolvi({ azioni, freq, ev: ris.ev || {}, sfruttabilita: r.sfruttabilita, ms: r.ms, strada: sit.strada });
     });
     try {
       w.postMessage({ id, tipo: 'risolvi', parametri: parametri(sit), richieste: [{ percorso, mie: sit.mie }] });
@@ -96,5 +114,5 @@ export function spiegaSoluzione(res, etichette) {
     .filter((a) => res.ev[a.id] != null)
     .map((a) => `${etichette?.[a.id] || a.etichetta}: ${res.ev[a.id].toFixed(1)}bb`);
   const sfr = res.sfruttabilita != null ? ` (distanza dall'equilibrio ${res.sfruttabilita.toFixed(2)}% del piatto)` : '';
-  return `Risolto dal solver di river con i range dei due giocatori${sfr}. Valore atteso di ogni azione con la tua mano: ${voci.join(' · ')}. Le azioni con EV quasi uguale sono quelle che il GTO mischia.`;
+  return `Risolto dal solver (${res.strada || 'river'}) con i range dei due giocatori${sfr}. Valore atteso di ogni azione con la tua mano: ${voci.join(' · ')}. Le azioni con EV quasi uguale sono quelle che il GTO mischia.`;
 }

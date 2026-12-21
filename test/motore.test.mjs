@@ -7,7 +7,7 @@ import {
 } from '../src/motore/valuta.js';
 import {
   POSIZIONI, leggiRange, strategia, rangeDopo, spotValidi, descriviSpot, nomeAzione, percentuale,
-  datiGrezzi,
+  datiGrezzi, tagliaRilancio, tagliaAvversario, rangeArrivo, TAGLIE, TAGLIE_SQUEEZE,
 } from '../src/motore/range.js';
 
 let ok = 0, ko = 0;
@@ -209,7 +209,12 @@ sezione('Range preflop');
 {
   const spot = spotValidi();
   console.log('  spot coperti: ' + spot.length);
-  verifica(spot.length === 50, '50 spot (5 rfi + 15 vsOpen + 15 vs3bet + 15 vs4bet)');
+  const conta = (t) => spot.filter((s) => s.tipo === t).length;
+  verifica(conta('rfi') === 5 && conta('vsOpen') === 15 && conta('vs3bet') === 15 && conta('vs4bet') === 15,
+    '5 rfi + 15 vsOpen + 15 vs3bet + 15 vs4bet');
+  verifica(conta('squeeze') === 16 && conta('vsSqueeze') === 32, '16 squeeze + 32 vsSqueeze (avuto ' +
+    conta('squeeze') + ' + ' + conta('vsSqueeze') + ')');
+  verifica(spot.length === 98, '98 spot in tutto');
 
   for (const s of spot) {
     const g = datiGrezzi(s);
@@ -262,6 +267,29 @@ sezione('Range preflop');
     const c = percentuale(rangeDopo({ tipo: 'vsOpen', hero: 'SB', villain: v }, 'call'));
     verifica(c === 0, 'SB 3bet-o-fold contro ' + v);
   }
+  // HJ e CO hanno un po' di call, ma meno del BTN contro la stessa apertura
+  const pc = (hero, villain, az) => percentuale(rangeDopo({ tipo: 'vsOpen', hero, villain }, az));
+  for (const [h, v] of [['HJ', 'UTG'], ['CO', 'UTG'], ['CO', 'HJ']]) {
+    const c = pc(h, v, 'call');
+    verifica(c >= 2 && c <= 6, h + ' contro ' + v + ': call contenuto 2-6% (avuto ' + c.toFixed(1) + ')');
+    verifica(c < pc('BTN', v, 'call'), h + ' chiama meno del BTN contro ' + v);
+  }
+  for (const v of ['UTG', 'HJ']) {
+    const d = pc('BB', v, 'call') + pc('BB', v, 'raise');
+    verifica(d >= 27 && d <= 31, 'BB difende 27-31% contro ' + v + ' (avuto ' + d.toFixed(1) + ')');
+  }
+  const difesaBB = ['UTG', 'HJ', 'CO', 'BTN'].map((v) => pc('BB', v, 'call') + pc('BB', v, 'raise'));
+  verifica(difesaBB.every((x, i) => i === 0 || x > difesaBB[i - 1]), 'la difesa del BB cresce con aperture più tarde');
+
+  // coerenza: chi continua contro 3bet/4bet/squeeze aveva la mano nel range di arrivo
+  for (const s of spot.filter((x) => x.tipo === 'vs3bet' || x.tipo === 'vs4bet' ||
+    (x.tipo === 'vsSqueeze' && x.ruolo === 'apritore'))) {
+    const arrivo = rangeArrivo(s);
+    const st = strategia(s).freq;
+    const fuori = TUTTE_LE_MANI.filter((m) => st[m].fold < 1 && !(arrivo[m] > 0));
+    verifica(fuori.length === 0, 'continua solo con mani del range di arrivo: ' + JSON.stringify(s) +
+      (fuori.length ? ' -> ' + fuori.join(' ') : ''));
+  }
 
   console.log('  Contro 3bet (4bet / call) e contro 4bet (all-in / call), esempi:');
   for (const s of [
@@ -288,6 +316,111 @@ sezione('Range preflop');
   try { strategia({ tipo: 'vsOpen', hero: 'UTG', villain: 'BTN' }); } catch { errore = true; }
   verifica(errore, 'spot impossibile = errore');
   verifica(POSIZIONI.length === 6, 'posizioni');
+}
+
+// ---------------------------------------------------------------------------
+sezione('Piatti a tre (squeeze)');
+{
+  const spot = spotValidi();
+  const pct = (s, az) => percentuale(rangeDopo(s, az));
+  const sq = spot.filter((s) => s.tipo === 'squeeze');
+  const vsq = spot.filter((s) => s.tipo === 'vsSqueeze');
+
+  for (const s of sq) {
+    const tre = { tipo: 'vsOpen', hero: s.hero, villain: s.villain };
+    const r = pct(s, 'raise');
+    verifica(r < pct(tre, 'raise'), 'squeeze meno largo del 3bet: ' + JSON.stringify(s) + ' (' +
+      r.toFixed(1) + '% contro ' + pct(tre, 'raise').toFixed(1) + '%)');
+    verifica(strategia(s).freq.KK.raise >= 0.9, 'KK squeeza: ' + JSON.stringify(s));
+    verifica(tagliaAvversario(s) === 2.5, 'overcall costa 2.5bb: ' + JSON.stringify(s));
+  }
+  // overcall: il BB (chiude l'azione) più largo di chi è in posizione, lo SB quasi niente
+  for (const [v, c] of [['UTG', 'HJ'], ['UTG', 'CO'], ['HJ', 'CO']]) {
+    const bbC = pct({ tipo: 'squeeze', hero: 'BB', villain: v, caller: c }, 'call');
+    const btnC = pct({ tipo: 'squeeze', hero: 'BTN', villain: v, caller: c }, 'call');
+    const sbC = pct({ tipo: 'squeeze', hero: 'SB', villain: v, caller: c }, 'call');
+    verifica(bbC > 2 * btnC, 'overcall del BB più largo di quello del BTN (' + v + '/' + c + ': ' +
+      bbC.toFixed(1) + '% contro ' + btnC.toFixed(1) + '%)');
+    verifica(sbC < 1.5, 'lo SB quasi squeeze-o-fold (' + v + '/' + c + ': call ' + sbC.toFixed(1) + '%)');
+  }
+  {
+    const bbC = pct({ tipo: 'squeeze', hero: 'BB', villain: 'UTG', caller: 'HJ' }, 'call');
+    const coC = pct({ tipo: 'squeeze', hero: 'CO', villain: 'UTG', caller: 'HJ' }, 'call');
+    verifica(bbC > coC, 'overcall del BB più largo di quello del CO');
+  }
+
+  for (const s of vsq) {
+    const f = strategia(s).freq;
+    verifica(f.AA.fold === 0 && f.KK.fold === 0, 'AA e KK continuano sempre: ' + JSON.stringify(s));
+  }
+  // il caller folda più dell'apritore: si guarda la parte del proprio range che folda
+  const foldDelRange = (s) => {
+    const arrivo = rangeArrivo(s), f = strategia(s).freq;
+    let tot = 0, fold = 0;
+    for (const m in arrivo) {
+      tot += arrivo[m] * numeroCombo(m);
+      fold += arrivo[m] * f[m].fold * numeroCombo(m);
+    }
+    return fold / tot;
+  };
+  for (const s of vsq.filter((x) => x.ruolo === 'caller')) {
+    const gemello = vsq.find((x) => x.ruolo === 'apritore' && x.villain === s.villain && x.hero === s.altro && x.altro === s.hero);
+    const fc = foldDelRange(s), fa = foldDelRange(gemello);
+    verifica(gemello && fc > fa, 'il caller folda più dell\'apritore: ' + s.hero + ' vs ' + s.villain +
+      ' (caller ' + (fc * 100).toFixed(0) + '%, apritore ' + s.altro + ' ' + (fa * 100).toFixed(0) + '%)');
+    verifica(pct(s, 'call') + pct(s, 'raise') < pct(gemello, 'call') + pct(gemello, 'raise'),
+      'il caller continua con meno mani dell\'apritore: ' + JSON.stringify(s));
+  }
+
+  // taglie e testi
+  verifica(TAGLIE_SQUEEZE.squeezeIP === 11 && TAGLIE.squeezeSB === 13 && TAGLIE.squeezeBB === 12, 'taglie squeeze');
+  const s1 = { tipo: 'squeeze', hero: 'BTN', villain: 'HJ', caller: 'CO' };
+  verifica(descriviSpot(s1) === "Sei al BTN: l'HJ apre a 2.5bb, il CO chiama, tocca a te", 'descriviSpot squeeze: ' + descriviSpot(s1));
+  verifica(nomeAzione(s1, 'call') === 'Overcall 2.5bb', 'nomeAzione overcall');
+  verifica(nomeAzione(s1, 'raise') === 'Squeeze 11bb', 'nomeAzione squeeze IP');
+  verifica(nomeAzione({ tipo: 'squeeze', hero: 'SB', villain: 'CO', caller: 'BTN' }, 'raise') === 'Squeeze 13bb', 'squeeze SB');
+  verifica(nomeAzione({ tipo: 'squeeze', hero: 'BB', villain: 'CO', caller: 'BTN' }, 'raise') === 'Squeeze 12bb', 'squeeze BB');
+  const v1 = { tipo: 'vsSqueeze', hero: 'CO', villain: 'BB', altro: 'BTN', ruolo: 'apritore' };
+  verifica(nomeAzione(v1, 'raise') === '4bet 25bb' && tagliaRilancio(v1) === 25 && tagliaAvversario(v1) === 12, '4bet IP contro squeeze');
+  const v2 = { tipo: 'vsSqueeze', hero: 'UTG', villain: 'BTN', altro: 'HJ', ruolo: 'apritore' };
+  verifica(nomeAzione(v2, 'raise') === '4bet 27bb', '4bet OOP contro squeeze');
+  verifica(nomeAzione(v2, 'call') === 'Call' && nomeAzione(v2, 'fold') === 'Fold', 'call/fold contro squeeze');
+  // il ruolo si può omettere: si ricava dall'ordine
+  const v3 = { tipo: 'vsSqueeze', hero: 'HJ', villain: 'BTN', altro: 'UTG' };
+  verifica(strategia(v3) === strategia({ ...v3, ruolo: 'caller' }), 'ruolo ricavato dall\'ordine');
+  for (const [s, err] of [
+    [{ tipo: 'squeeze', hero: 'CO', villain: 'HJ', caller: 'BTN' }, 'caller dopo hero'],
+    [{ tipo: 'squeeze', hero: 'BB', villain: 'BTN', caller: 'SB' }, 'lo SB non chiama'],
+    [{ tipo: 'squeeze', hero: 'BTN', villain: 'CO', caller: 'CO' }, 'stesso giocatore'],
+    [{ tipo: 'vsSqueeze', hero: 'UTG', villain: 'HJ', altro: 'CO', ruolo: 'apritore' }, 'squeezer prima del caller'],
+    [{ tipo: 'vsSqueeze', hero: 'UTG', villain: 'BTN', altro: 'HJ', ruolo: 'caller' }, 'ruolo sbagliato'],
+  ]) {
+    let errore = false;
+    try { strategia(s); } catch { errore = true; }
+    verifica(errore, 'spot impossibile = errore (' + err + ')');
+  }
+
+  console.log('  Squeeze (squeeze / overcall):');
+  for (const s of [
+    { tipo: 'squeeze', hero: 'CO', villain: 'UTG', caller: 'HJ' },
+    { tipo: 'squeeze', hero: 'BTN', villain: 'HJ', caller: 'CO' },
+    { tipo: 'squeeze', hero: 'SB', villain: 'UTG', caller: 'BTN' },
+    { tipo: 'squeeze', hero: 'SB', villain: 'CO', caller: 'BTN' },
+    { tipo: 'squeeze', hero: 'BB', villain: 'UTG', caller: 'HJ' },
+    { tipo: 'squeeze', hero: 'BB', villain: 'CO', caller: 'BTN' },
+  ]) {
+    console.log('    ' + descriviSpot(s) + ' -> ' + pct(s, 'raise').toFixed(1) + '% / ' + pct(s, 'call').toFixed(1) + '%');
+  }
+  console.log('  Contro squeeze (4bet / call / fold del proprio range):');
+  for (const s of [
+    { tipo: 'vsSqueeze', hero: 'UTG', villain: 'BTN', altro: 'HJ', ruolo: 'apritore' },
+    { tipo: 'vsSqueeze', hero: 'HJ', villain: 'BTN', altro: 'UTG', ruolo: 'caller' },
+    { tipo: 'vsSqueeze', hero: 'CO', villain: 'BB', altro: 'BTN', ruolo: 'apritore' },
+    { tipo: 'vsSqueeze', hero: 'BTN', villain: 'BB', altro: 'CO', ruolo: 'caller' },
+  ]) {
+    console.log('    ' + descriviSpot(s) + ' -> ' + pct(s, 'raise').toFixed(1) + '% / ' +
+      pct(s, 'call').toFixed(1) + '% / ' + (foldDelRange(s) * 100).toFixed(0) + '%');
+  }
 }
 
 console.log('\n' + ok + ' controlli passati, ' + ko + ' falliti');

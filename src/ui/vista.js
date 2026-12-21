@@ -77,6 +77,7 @@ export function postiPreflop(spot) {
   const open = (pos) => (pos === 'SB' ? 3 : 2.5);
   const tre = (chi, contro) => (chi === 'BB' && contro === 'SB' ? 9 : ip(chi, contro) ? 7.5 : 10);
   const quattro = (chi, contro) => (ip(chi, contro) ? 22 : 24);
+  const squeezeDi = (chi) => (chi === 'SB' ? 13 : chi === 'BB' ? 12 : 11);
   if (tipo === 'vsOpen') {
     attivi.add(villain);
     puntate[villain] = open(villain);
@@ -91,13 +92,31 @@ export function postiPreflop(spot) {
     puntate[hero] = tre(hero, villain);
     puntate[villain] = quattro(villain, hero);
     note[villain] = '4bet';
+  } else if (tipo === 'squeeze') {
+    attivi.add(villain).add(spot.caller);
+    puntate[villain] = open(villain);
+    puntate[spot.caller] = open(villain);
+    note[villain] = 'apre';
+    note[spot.caller] = 'chiama';
+  } else if (tipo === 'vsSqueeze') {
+    const ruolo = spot.ruolo || (POSIZIONI.indexOf(spot.altro) < iH ? 'caller' : 'apritore');
+    const apritore = ruolo === 'apritore' ? hero : spot.altro;
+    const chiamante = ruolo === 'apritore' ? spot.altro : hero;
+    attivi.add(villain);
+    puntate[apritore] = open(apritore);
+    puntate[chiamante] = open(apritore);
+    puntate[villain] = squeezeDi(villain);
+    note[villain] = 'squeeze';
+    // da apritore: il caller parla dopo di te; da caller: l'apritore ha già foldato
+    if (ruolo === 'apritore') { attivi.add(spot.altro); note[spot.altro] = 'ha chiamato'; }
+    else note[spot.altro] = 'folda';
   }
   // rfi e vsOpen: chi parla prima di hero ha foldato, gli altri devono ancora parlare.
   // vs3bet e vs4bet: l'azione è tornata a hero, quindi tutti gli altri hanno foldato.
   const posti = POSIZIONI.map((pos, i) => {
     let stato = 'attivo';
     if (!attivi.has(pos)) {
-      const haFoldato = tipo === 'rfi' || tipo === 'vsOpen' ? i < iH : true;
+      const haFoldato = tipo === 'rfi' || tipo === 'vsOpen' || tipo === 'squeeze' ? i < iH : true;
       stato = haFoldato ? 'fold' : 'attivo';
     }
     if (pos === hero) stato = 'hero';
@@ -138,9 +157,13 @@ export function griglia(freq, evidenzia = null, arrivo = null) {
   return html + '</div>';
 }
 
+export function nomeRilancio(tipo) {
+  return { rfi: 'Rilancio', vsOpen: '3bet', vs3bet: '4bet', vs4bet: 'All-in', squeeze: 'Squeeze', vsSqueeze: '4bet' }[tipo] || 'Rilancio';
+}
+
 export function legenda(spot) {
   const nomi = spot.tipo === 'rfi'
     ? [['raise', 'Rilancia'], ['fold', 'Fold']]
-    : [['raise', spot.tipo === 'vsOpen' ? '3bet' : spot.tipo === 'vs3bet' ? '4bet' : 'All-in'], ['call', 'Call'], ['fold', 'Fold']];
+    : [['raise', nomeRilancio(spot.tipo)], ['call', spot.tipo === 'squeeze' ? 'Overcall' : 'Call'], ['fold', 'Fold']];
   return `<div class="legenda">${nomi.map(([k, n]) => `<span><i class="q c-${k}"></i>${n}</span>`).join('')}</div>`;
 }

@@ -1,9 +1,13 @@
 // Progressi del giocatore: XP, livelli, ELO per modalità, serie, statistiche, errori da ripassare.
-// Tutto salvato in localStorage (sul telefono resta nel browser/app installata).
+// Tutto salvato in localStorage (sul telefono resta nel browser/app installata), un blocco per profilo.
+// I profili si possono esportare in un file di backup e reimportare (anche su un altro dispositivo).
 
 import { nuoviTraguardi } from './traguardi.js';
 
-const CHIAVE = 'gto-trainer-v1';
+const CHIAVE_VECCHIA = 'gto-trainer-v1'; // prima dei profili: un solo blocco di dati
+const CHIAVE_PROFILI = 'gto-trainer-profili';
+const chiaveDati = (id) => `gto-trainer-v1:${id}`;
+export const AVATAR = ['🦈', '🐟', '🦊', '🐺', '🦉', '🐯', '🐼', '🦄', '🐉', '🤖', '🎩', '🃏'];
 
 export const MODI = {
   preflop: 'Preflop',
@@ -62,18 +66,125 @@ function vuoto() {
   };
 }
 
+// --- Profili ----------------------------------------------------------------
+const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+
+function leggiJSON(chiave) {
+  try { const t = ls?.getItem(chiave); return t ? JSON.parse(t) : null; } catch (e) { return null; }
+}
+function scriviJSON(chiave, valore) {
+  try { ls?.setItem(chiave, JSON.stringify(valore)); return true; } catch (e) { return false; }
+}
+function nuovoId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+function caricaProfili() {
+  let p = leggiJSON(CHIAVE_PROFILI);
+  if (p?.elenco?.length) return p;
+  // prima volta (o dati di prima dei profili): si crea il primo profilo e ci si spostano i dati vecchi
+  const id = nuovoId();
+  p = { attivo: id, elenco: [{ id, nome: 'Giocatore', avatar: '🦈', creato: Date.now(), nuovo: true }] };
+  const vecchi = leggiJSON(CHIAVE_VECCHIA);
+  if (vecchi) { scriviJSON(chiaveDati(id), vecchi); p.elenco[0].nuovo = false; }
+  scriviJSON(CHIAVE_PROFILI, p);
+  return p;
+}
+
+let profili = caricaProfili();
 let dati = carica();
 
 function carica() {
-  try {
-    const t = typeof localStorage !== 'undefined' && localStorage.getItem(CHIAVE);
-    if (t) return { ...vuoto(), ...JSON.parse(t) };
-  } catch (e) { /* dati rovinati: si riparte */ }
-  return vuoto();
+  const d = leggiJSON(chiaveDati(profili.attivo));
+  return d ? { ...vuoto(), ...d, impostazioni: { ...vuoto().impostazioni, ...(d.impostazioni || {}) } } : vuoto();
 }
 
 export function salva() {
-  try { localStorage.setItem(CHIAVE, JSON.stringify(dati)); } catch (e) { /* pieno o privato */ }
+  if (!scriviJSON(chiaveDati(profili.attivo), dati)) {
+    // spazio pieno: si accorciano le liste più pesanti e si riprova
+    dati.errori = dati.errori.slice(0, 20);
+    dati.storico = dati.storico.slice(0, 100);
+    scriviJSON(chiaveDati(profili.attivo), dati);
+  }
+}
+
+function salvaProfili() { scriviJSON(CHIAVE_PROFILI, profili); }
+
+export function elencoProfili() { return profili.elenco; }
+export function datiDi(id) { return id === profili.attivo ? dati : leggiJSON(chiaveDati(id)) || vuoto(); }
+export function profiloAttivo() { return profili.elenco.find((p) => p.id === profili.attivo); }
+
+export function cambiaProfilo(id) {
+  if (!profili.elenco.some((p) => p.id === id)) return;
+  profili.attivo = id;
+  salvaProfili();
+  dati = carica();
+}
+
+export function creaProfilo(nome, avatar = '🦈') {
+  const id = nuovoId();
+  profili.elenco.push({ id, nome: (nome || 'Giocatore').slice(0, 24), avatar, creato: Date.now() });
+  profili.attivo = id;
+  salvaProfili();
+  dati = vuoto();
+  salva();
+  return id;
+}
+
+export function modificaProfilo({ nome, avatar }) {
+  const p = profiloAttivo();
+  if (nome != null) p.nome = nome.trim().slice(0, 24) || p.nome;
+  if (avatar) p.avatar = avatar;
+  delete p.nuovo;
+  salvaProfili();
+}
+
+export function eliminaProfilo(id) {
+  if (profili.elenco.length <= 1) return false;
+  profili.elenco = profili.elenco.filter((p) => p.id !== id);
+  try { ls?.removeItem(chiaveDati(id)); } catch (e) { /* niente */ }
+  if (profili.attivo === id) profili.attivo = profili.elenco[0].id;
+  salvaProfili();
+  dati = carica();
+  return true;
+}
+
+// Backup: un file JSON con profilo e progressi
+export function esportaProfilo() {
+  const p = profiloAttivo();
+  p.ultimoBackup = Date.now();
+  salvaProfili();
+  return JSON.stringify({ app: 'gto-trainer', formato: 1, esportato: new Date().toISOString(), profilo: { nome: p.nome, avatar: p.avatar, creato: p.creato }, dati });
+}
+
+// Importa un backup come profilo nuovo (o sostituisce quello con lo stesso nome, se sostituisci = true)
+export function importaProfilo(testo, { sostituisci = false } = {}) {
+  let b;
+  try { b = JSON.parse(testo); } catch (e) { throw new Error('Il file non è un backup valido.'); }
+  if (b?.app !== 'gto-trainer' || !b.dati || typeof b.dati !== 'object') throw new Error('Il file non è un backup di GTO Trainer.');
+  const nome = (b.profilo?.nome || 'Giocatore').slice(0, 24);
+  const esistente = profili.elenco.find((p) => p.nome === nome);
+  let id;
+  if (sostituisci && esistente) {
+    id = esistente.id;
+  } else {
+    id = nuovoId();
+    profili.elenco.push({ id, nome: esistente ? `${nome} (backup)` : nome, avatar: b.profilo?.avatar || '🦈', creato: b.profilo?.creato || Date.now() });
+  }
+  profili.attivo = id;
+  salvaProfili();
+  dati = { ...vuoto(), ...b.dati };
+  salva();
+  return profiloAttivo();
+}
+
+// Chiede al browser di non cancellare i dati quando lo spazio scarseggia
+export async function chiediSpazioPersistente() {
+  try {
+    if (navigator.storage?.persisted && await navigator.storage.persisted()) return true;
+    if (navigator.storage?.persist) return await navigator.storage.persist();
+  } catch (e) { /* non supportato */ }
+  return false;
 }
 
 export function stato() { return dati; }
@@ -81,6 +192,11 @@ export function stato() { return dati; }
 export function azzera() {
   dati = vuoto();
   salva();
+}
+
+export function riassuntoProfilo(d) {
+  const tot = (d.partite?.preflop || 0) + (d.partite?.postflop || 0) + (d.partite?.mano || 0);
+  return { livello: livello(d.xp || 0).n, decisioni: tot };
 }
 
 // --- Livelli -------------------------------------------------------------
