@@ -247,7 +247,7 @@ export function mappaSituazioni(lista) {
 }
 
 // --- Promozione / discesa di fascia ----------------------------------------------------
-export function schermataPromozione({ fasciaPrima = null, fasciaDopo = null, direzione = 'su' } = {}) {
+export function schermataPromozione({ fasciaPrima = null, fasciaDopo = null, direzione = 'su', piazzamento = false } = {}) {
   const su = direzione !== 'giu';
   const col = coloreFascia(fasciaDopo);
   const prima = esc(fasciaPrima?.etichetta || fasciaPrima?.nome || '');
@@ -265,10 +265,10 @@ export function schermataPromozione({ fasciaPrima = null, fasciaDopo = null, dir
   return `<div class="pg-promo${fasciaDopo?.id === 'solver' ? ' pg-solver' : ''}" style="--pg-col:${col}" role="dialog" aria-label="Nuova fascia">
     <div class="pg-coriandoli" aria-hidden="true">${coriandoli}</div>
     <div class="pg-promo-corpo">
-      <small class="pg-promo-sopra">Nuova fascia</small>
+      <small class="pg-promo-sopra">${piazzamento ? 'Piazzamento completato' : 'Nuova fascia'}</small>
       <div class="pg-scudo-grande pg-sale">${scudo(fasciaDopo, 120)}</div>
       <h2>${dopo || 'Promozione!'}</h2>
-      ${prima ? `<p>Da <b>${prima}</b> a <b>${dopo}</b></p>` : ''}
+      ${piazzamento ? '<p>Dopo 30 decisioni ecco la tua fascia. Da qui si sale e si scende davvero.</p>' : prima ? `<p>Da <b>${prima}</b> a <b>${dopo}</b></p>` : ''}
       <p class="aiuto">${fasciaDopo?.id === 'solver' ? 'Sei in cima: giochi come il solver.' : fasciaDopo?.prossima ? `Prossimo obiettivo: <b>${esc(fasciaDopo.prossima)}</b>` : ''}</p>
       <button class="grande" data-a="chiudi-popup">Avanti</button>
     </div>

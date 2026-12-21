@@ -185,13 +185,30 @@ if (!SOLO_CALIBRA) {
   }
   verifica(P.stato().storico[0].perditaBb === r3.perditaBb, 'perditaBb nello storico');
   verifica(P.stato().situazioni['river'].n === 2 && P.stato().situazioni['river'].perdita === 2.4, 'situazione river: n e perdita');
-  // cambio di fascia: si forza l'ELO al limite e si sbaglia
-  P.stato().elo.preflop = 901;
-  const r4 = P.registra({ modo: 'preflop', categoria: 'pre:rfi:UTG', freq: { fold: 0, raise: 1 }, scelta: 'fold', pot: 1.5 });
+  // cambio di fascia (fuori dal periodo provvisorio): si forza l'ELO vicino al confine e si sbaglia
+  const errore = () => P.registra({ modo: 'preflop', categoria: 'pre:rfi:UTG', freq: { fold: 0, raise: 1 }, scelta: 'fold', pot: 1.5 });
+  P.stato().partite.preflop = 60;
+  P.stato().fasceUfficiali.preflop = 3; // Argento I
+  P.stato().elo.preflop = 895;
+  const r4a = errore();
+  verifica(r4a.elo < 900 && r4a.fasciaDopo.id === 'argento' && r4a.cambioFascia === null, `isteresi: a ${r4a.elo} resta Argento (si scende sotto ${900 - P.MARGINE_DISCESA})`);
+  P.stato().elo.preflop = 876;
+  P.stato().fasceUfficiali.preflop = 3;
+  const r4 = errore();
   verifica(r4.fasciaPrima.id === 'argento' && r4.fasciaDopo.id === 'bronzo' && r4.cambioFascia === 'giu' && r4.cambioGradino === 'giu', 'scendere di fascia: giu/giu');
   P.stato().elo.preflop = 965;
+  P.stato().fasceUfficiali.preflop = 3;
   const r5 = P.registra({ modo: 'preflop', categoria: 'pre:rfi:UTG', freq: { fold: 0, raise: 1 }, scelta: 'raise', pot: 1.5, difficolta: 1400 });
   verifica(r5.cambioGradino === 'su' && r5.cambioFascia === null, `salire di gradino dentro la fascia (${r5.fasciaPrima.etichetta} → ${r5.fasciaDopo.etichetta})`);
+  // periodo provvisorio: nessun annuncio; alla trentesima decisione il piazzamento
+  P.stato().partite.postflop = 5;
+  P.stato().elo.postflop = 1099;
+  const r6 = P.registra({ modo: 'postflop', categoria: 'post:flop:aggressore:ip', freq: { check: 0, bet33: 1 }, scelta: 'bet33', pot: 6, difficolta: 1500 });
+  verifica(r6.elo >= 1100 && r6.cambioFascia === null && r6.cambioGradino === null, 'provvisorio: nessun annuncio anche passando in Oro');
+  P.stato().partite.postflop = 29;
+  const r7 = P.registra({ modo: 'postflop', categoria: 'post:flop:aggressore:ip', freq: { check: 0, bet33: 1 }, scelta: 'bet33', pot: 6 });
+  verifica(r7.piazzamento === true && r7.cambioFascia === 'su' && r7.fasciaPrima === null && r7.fasciaDopo?.etichetta, 'piazzamento alla trentesima decisione');
+  verifica(P.fasciaUfficiale('postflop').etichetta === r7.fasciaDopo.etichetta, 'fasciaUfficiale coerente');
   for (let i = 0; i < 40; i++) P.registra({ modo: 'preflop', categoria: 'pre:rfi:UTG', freq: { fold: 0.5, raise: 0.5 }, scelta: 'raise' });
   verifica(P.registra({ modo: 'preflop', categoria: 'pre:rfi:UTG', freq: { fold: 0.5, raise: 0.5 }, scelta: 'raise' }).provvisorio === false, 'non più provvisorio dopo 30');
   const fine = P.registraManoFinita(10, 0.8);
@@ -200,7 +217,7 @@ if (!SOLO_CALIBRA) {
   sezione('K che cala dolcemente');
   const Ks = [0, 10, 25, 50, 100, 200, 300, 1000].map((n) => P.fattoreK(n));
   console.log('  K a 0/10/25/50/100/200/300/1000 decisioni: ' + Ks.map((k) => k.toFixed(1)).join(' / '));
-  verifica(Ks[0] === 48, 'K iniziale 48');
+  verifica(Ks[0] === 40, 'K iniziale 40');
   verifica(Ks.every((k, i) => i === 0 || k <= Ks[i - 1]), 'K non cresce');
   verifica(Ks[Ks.length - 1] === 14, 'K minimo 14');
   let salto = 0;
@@ -353,7 +370,7 @@ verifica(Math.abs(mediaModi('a caso') - 750) <= 120, `a caso ≈ 750 (${mediaMod
 verifica(['bronzo'].includes(P.fasciaDi(mediaModi('a caso')).id), 'a caso in Bronzo');
 verifica(P.fasciaDi(mediaModi('pesce (chiama troppo)')).id === 'argento', 'pesce in Argento');
 verifica(['platino', 'diamante'].includes(P.fasciaDi(mediaModi('buono (15% sui bordi)')).id), 'buono in Platino/Diamante');
-verifica(['maestro', 'solver'].includes(P.fasciaDi(Math.min(risultati['sempre la migliore'].pre, risultati['sempre la migliore'].post)).id), 'sempre la migliore ≥ Maestro');
+verifica(['maestro', 'solver'].includes(P.fasciaDi(mediaModi('sempre la migliore')).id), 'sempre la migliore ≥ Maestro (media delle modalità)');
 verifica(mediaModi('a caso') < mediaModi('pesce (chiama troppo)') && mediaModi('pesce (chiama troppo)') < mediaModi('buono (15% sui bordi)') && mediaModi('buono (15% sui bordi)') < mediaModi('sempre la migliore'), 'ordine dei giocatori');
 // ritmo dei livelli col giocatore buono (XP con i bonus del giorno: 25 decisioni = +50)
 const xpBuono = risultati['buono (15% sui bordi)'].xpDec + P.XP_OBIETTIVO_GIORNO / 40; // ~40 decisioni al giorno

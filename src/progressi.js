@@ -265,6 +265,7 @@ export function normalizza(d) {
   const base = vuoto();
   const src = d && typeof d === 'object' ? d : {};
   const out = { ...base, ...src };
+  out.fasceUfficiali = src.fasceUfficiali && typeof src.fasceUfficiali === 'object' ? { ...src.fasceUfficiali } : {};
   out.xp = Math.max(0, num(src.xp));
   out.elo = { ...base.elo };
   out.partite = { ...base.partite };
@@ -427,10 +428,37 @@ const GRADINI = FASCE.flatMap((f, i) => f.gradini.map((min, j) => ({
   max: j + 1 < f.gradini.length ? f.gradini[j + 1] : f.max,
 })));
 
-export function fasciaDi(elo) {
-  const e = num(elo, 1000);
+function indiceGradino(e) {
   let k = 0;
   for (let i = 0; i < GRADINI.length; i++) if (e >= GRADINI[i].min) k = i;
+  return k;
+}
+
+export function fasciaDi(elo) {
+  const e = num(elo, 1000);
+  return fasciaDaIndice(indiceGradino(e), e);
+}
+
+// --- Fascia ufficiale (con isteresi) ----------------------------------------------
+// Si sale appena l'ELO entra nel gradino sopra; si scende solo quando l'ELO va
+// MARGINE_DISCESA punti sotto il gradino attuale. Così chi sta sul confine non cambia
+// fascia a ogni decisione. Durante le prime DECISIONI_PROVVISORIO decisioni la fascia
+// segue l'ELO senza annunci; alla trentesima arriva il "piazzamento".
+export const MARGINE_DISCESA = 30;
+
+function indiceUfficiale(elo, salvato) {
+  const k = indiceGradino(elo);
+  if (salvato == null || !GRADINI[salvato] || k > salvato) return k;
+  if (k < salvato && elo < GRADINI[salvato].min - MARGINE_DISCESA) return k;
+  return salvato;
+}
+
+export function fasciaUfficiale(modo) {
+  const elo = modo === 'medio' ? eloMedio() : num(dati.elo[modo], 1000);
+  return fasciaDaIndice(indiceUfficiale(elo, dati.fasceUfficiali?.[modo]), elo);
+}
+
+function fasciaDaIndice(k, e) {
   const g = GRADINI[k];
   const solo = g.fascia.gradini.length === 1;
   const etichetta = solo ? g.fascia.nome : `${g.fascia.nome} ${ROMANI[g.gradino - 1]}`;
@@ -680,9 +708,9 @@ export function punteggioElo(v, perditaRelativa = null) {
   return punteggioDa(v, perditaRelativa);
 }
 
-// K che cala dolcemente con le decisioni fatte: 48 all'inizio, 34 dopo 25, 24 dopo 75, 14 dal ~280.
+// K che cala dolcemente con le decisioni fatte: 40 all'inizio, 25 dopo 30, 16 dopo 100, 14 dal ~145.
 export function fattoreK(n) {
-  return Math.max(14, 48 / Math.sqrt(1 + Math.max(0, n) / 25));
+  return Math.max(14, 40 / Math.sqrt(1 + Math.max(0, n) / 20));
 }
 
 function atteso(R, D) {
@@ -723,14 +751,22 @@ export function registra(voce) {
   const K = fattoreK(dati.partite[modo]);
   const s = punteggioDa(v, perditaRel);
   const deltaElo = Math.round(K * (s - E));
-  const fasciaPrima = fasciaDi(R);
+  dati.fasceUfficiali ||= {};
+  const kPrima = indiceUfficiale(R, dati.fasceUfficiali[modo]);
   dati.elo[modo] = Math.max(100, R + deltaElo);
   dati.partite[modo]++;
-  const fasciaDopo = fasciaDi(dati.elo[modo]);
-  const oP = ordineFascia(fasciaPrima), oD = ordineFascia(fasciaDopo);
-  const cambioGradino = oD > oP ? 'su' : oD < oP ? 'giu' : null;
-  const cambioFascia = fasciaDopo.id !== fasciaPrima.id ? (oD > oP ? 'su' : 'giu') : null;
+  const kDopo = indiceUfficiale(dati.elo[modo], kPrima);
+  dati.fasceUfficiali[modo] = kDopo;
+  dati.fasceUfficiali.medio = indiceUfficiale(eloMedio(), dati.fasceUfficiali.medio);
   const provvisorio = dati.partite[modo] < DECISIONI_PROVVISORIO;
+  const piazzamento = dati.partite[modo] === DECISIONI_PROVVISORIO;
+  const fasciaPrima = piazzamento ? null : fasciaDaIndice(kPrima, R);
+  const fasciaDopo = fasciaDaIndice(kDopo, dati.elo[modo]);
+  // nel periodo provvisorio niente annunci: la fascia si assesta da sola
+  const annuncia = !provvisorio && !piazzamento;
+  const cambioGradino = annuncia && kDopo !== kPrima ? (kDopo > kPrima ? 'su' : 'giu') : null;
+  const cambioFascia = piazzamento ? 'su'
+    : annuncia && GRADINI[kDopo].fascia.id !== GRADINI[kPrima].fascia.id ? (kDopo > kPrima ? 'su' : 'giu') : null;
 
   // ELO del gruppo di situazione (parte dall'ELO attuale della modalità)
   const gruppo = gruppoDi(voce.categoria);
@@ -820,7 +856,7 @@ export function registra(voce) {
     salitoDiLivello: lvDopo > lvPrima ? lvDopo : null,
     obiettivoAppenaRaggiunto, serie: dati.serie,
     perditaBb, perditaStimata, provvisorio,
-    fasciaPrima, fasciaDopo, cambioFascia, cambioGradino,
+    fasciaPrima, fasciaDopo, cambioFascia, cambioGradino, piazzamento,
     gruppo, eloGruppo: sg.elo,
     missioni, sblocchi,
     sessione: riepilogoSessione,

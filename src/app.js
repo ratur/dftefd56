@@ -113,7 +113,7 @@ function home() {
       </div>
       <div class="elo-box"><b>${elo}</b><small>ELO medio</small></div>
     </section>
-    <div class="fascia-home" data-a="vai" data-s="statistiche">${badgeFascia(P.fasciaDi(elo), { provvisorio: tot < P.DECISIONI_PROVVISORIO })}</div>
+    <div class="fascia-home" data-a="vai" data-s="statistiche">${badgeFascia(P.fasciaUfficiale('medio'), { provvisorio: tot < P.DECISIONI_PROVVISORIO })}</div>
     <section class="giornata">
       <div class="anello" style="--p:${ob * 360}deg"><span>${oggi}</span></div>
       <div>
@@ -146,7 +146,7 @@ function modo(id, icona, nome, desc, elo, partite) {
   return `<button class="modo" data-a="vai" data-s="scegli-${id}">
     <span class="icona">${icona}</span>
     <span class="modo-testo"><b>${nome}</b><small>${desc}</small></span>
-    <span class="modo-elo">${elo}${badgeFascia(P.fasciaDi(elo), { piccolo: true, provvisorio: partite < P.DECISIONI_PROVVISORIO })}</span>
+    <span class="modo-elo">${elo}${badgeFascia(P.fasciaUfficiale(P.MODI[id] ? id : 'medio'), { piccolo: true, provvisorio: partite < P.DECISIONI_PROVVISORIO })}</span>
   </button>`;
 }
 
@@ -504,7 +504,7 @@ function feedback(r) {
 // oggetti sbloccati → missioni completate (leggero, si chiude da solo) → livello, obiettivo e traguardi.
 function accodaPopup(r) {
   const coda = [];
-  if (r.cambioFascia && nuovoCambioFascia(r)) coda.push({ tipo: 'promo', fasciaPrima: r.fasciaPrima, fasciaDopo: r.fasciaDopo, direzione: r.cambioFascia });
+  if (r.cambioFascia && nuovoCambioFascia(r)) coda.push({ tipo: 'promo', fasciaPrima: r.fasciaPrima, fasciaDopo: r.fasciaDopo, direzione: r.cambioFascia, piazzamento: r.piazzamento });
   if (r.sessione) coda.push({ tipo: 'sessione', riepilogo: r.sessione });
   if (r.sblocchi?.length) coda.push({ tipo: 'sblocco', elenco: r.sblocchi });
   if (r.missioni?.length) coda.push({ tipo: 'missioni', elenco: r.missioni });
@@ -817,7 +817,7 @@ function statistiche() {
   const tot = d.partite.preflop + d.partite.postflop + d.partite.mano;
   return `${barraSu('Statistiche')}
   <main class="stat">
-    <div class="elo-modi">${Object.entries(P.MODI).map(([k, n]) => `<div><small>${n}</small><b>${d.elo[k]}</b>${badgeFascia(P.fasciaDi(d.elo[k]), { piccolo: true, provvisorio: d.partite[k] < P.DECISIONI_PROVVISORIO })}<small>${d.partite[k]} decisioni</small></div>`).join('')}</div>
+    <div class="elo-modi">${Object.entries(P.MODI).map(([k, n]) => `<div><small>${n}</small><b>${d.elo[k]}</b>${badgeFascia(P.fasciaUfficiale(k), { piccolo: true, provvisorio: d.partite[k] < P.DECISIONI_PROVVISORIO })}<small>${d.partite[k]} decisioni</small></div>`).join('')}</div>
     <h3>ELO negli ultimi 30 giorni</h3>
     ${selettoreGrafico(S.modoGrafico)}
     ${graficoElo(P.storicoElo(S.modoGrafico, 30), { fasce: P.FASCE })}
