@@ -168,14 +168,14 @@ export function postiPreflop(spot) {
 }
 
 // --- Frequenze -------------------------------------------------------------
-const NOMI_COLORE = { fold: 'c-fold', check: 'c-fold', call: 'c-call', raise: 'c-raise', bet33: 'c-call', bet75: 'c-raise', allin: 'c-allin' };
+const NOMI_COLORE = { fold: 'c-fold', check: 'c-fold', call: 'c-call', raise: 'c-raise', bet33: 'c-call', bet50: 'c-bet50', bet75: 'c-raise', bet125: 'c-bet125', allin: 'c-allin' };
 
 export function barreFreq(azioni, freq, scelta) {
   return `<div class="barre">${azioni.map((a) => {
     const f = freq[a.id] || 0;
     return `<div class="barra ${a.id === scelta ? 'scelta' : ''}">
       <div class="barra-et">${a.etichetta}${a.id === scelta ? ' <span class="tua">tua</span>' : ''}</div>
-      <div class="barra-fondo"><div class="barra-pieno ${NOMI_COLORE[a.id] || ''}" style="width:${(f * 100).toFixed(1)}%"></div></div>
+      <div class="barra-fondo"><div class="barra-pieno ${NOMI_COLORE[a.id] || 'c-raise'}" style="width:${(f * 100).toFixed(1)}%"></div></div>
       <div class="barra-pct">${Math.round(f * 100)}%</div>
     </div>`;
   }).join('')}</div>`;

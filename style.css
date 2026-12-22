@@ -243,6 +243,8 @@ h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .c-fold { background: #4a7bb0; }
 .c-call { background: var(--call); }
 .c-raise { background: var(--raise); }
+.c-bet50 { background: #c9a227; }
+.c-bet125 { background: #e07b2e; }
 .c-allin { background: var(--allin); }
 .barra-pct { text-align: right; font-variant-numeric: tabular-nums; }
 .sessione { text-align: center; color: var(--tenue); font-size: 12px; margin-top: 12px; }
