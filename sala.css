@@ -1,8 +1,8 @@
-/* La sala: lo sfondo da casinò del Percorso. Pareti di velluto rosso trapuntato, luci calde,
+/* La sala: lo sfondo da casinò dell'app. Pareti di velluto rosso trapuntato, luci calde,
    zoccolo di mogano con filetti d'oro e pavimento a quadrettoni rossi e neri.
    Il disegno sta in un livello fermo dietro all'app (#sala in index.html): si accende con la
-   classe "sala" sul <body> (vedi SALA in src/app.js). Con "sala-quieta" (lezioni e test) è più
-   buio, per leggere bene. Da caricare per ultimo: qui si riscaldano anche i colori dei pannelli. */
+   classe "sala" sul <body>. Con "sala-quieta" (lezioni, mani, statistiche: vedi SALA_QUIETA in
+   src/app.js) è più buio, per leggere bene. Da caricare per ultimo: qui si riscaldano anche i colori dei pannelli. */
 
 #sala { display: none; }
 body.sala { background: none; }
@@ -51,7 +51,7 @@ body.sala #sala {
 }
 body.sala-quieta #sala::after { content: ""; position: absolute; inset: 0; background: rgba(16, 3, 7, .62); }
 
-/* --- colori caldi al posto dei verdi, solo nelle schermate della sala */
+/* --- colori caldi al posto dei verdi */
 body.sala {
   --sfondo: #1a0509; --pannello: #26131a; --pannello2: #321a22; --linea: #5c343d; --tenue: #ceb3ae;
 }
@@ -105,3 +105,34 @@ body.sala .pc-stella-grande:not(.on) { color: #4a262e; }
 /* lo sfondo sta su un livello suo: scorrendo non si ridisegna */
 body.sala #sala { will-change: transform; }
 body.sala .pc-mappa-su, body.sala .barra-su, body.sala .nav-giu { backdrop-filter: none; }
+
+/* ---------------------------------------------------------------- allenamento, profilo e il resto */
+body.sala .profilo { background: linear-gradient(135deg, #4a1a26, #26131a); }
+body.sala .livello-tondo { box-shadow: 0 0 0 3px #1a0509, 0 0 0 5px var(--oro); }
+body.sala .xp, body.sala .cat .bar, body.sala .tr-barra, body.sala .missioni-mini li i, body.sala .sess-barra,
+body.sala .barra-fondo, body.sala .pg-barretta, body.sala .pg-m-barra { background: #14060a; }
+body.sala .anello { background: conic-gradient(var(--ok) var(--p), #45222b 0); }
+body.sala .targhetta, body.sala .pg-fascia-mini.pg-vuota { background: #19070b; }
+body.sala .azione { box-shadow: 0 3px 0 #14060a; }
+body.sala .storia span, body.sala .spiega, body.sala .pg-p-lieve { color: #ead7d1; }
+body.sala .griglia { background: #14060a; }
+body.sala .pg-g-tip rect { fill: #19070b; }
+body.sala .pg-pochi .pg-segno { background: #45222b; }
+body.sala .pg-pochi .pg-m-barra i { background: #8a6a66; }
+/* quello che era appoggiato sul nero ora ha un riquadro suo o un'ombra */
+body.sala .modo, body.sala .profilo, body.sala .giornata, body.sala .missioni-mini, body.sala .riquadro { box-shadow: 0 6px 14px rgba(0, 0, 0, .38); }
+body.sala .chi-sono { padding: 6px 12px 6px 6px; border-radius: 26px; background: rgba(26, 5, 9, .8); border: 1px solid #7a5427; }
+body.sala .tab-testa h1 { color: #f6d893; }
+body.sala .tab-testa, body.sala #app h3, body.sala .nota, body.sala .sessione, body.sala .legenda,
+body.sala .benvenuto h1, body.sala .sottile { text-shadow: 0 1px 3px #000, 0 0 10px rgba(0, 0, 0, .8); }
+body.sala .tab-testa small, body.sala #app main > h3, body.sala .nota, body.sala .sessione { color: #ecd3b4; }
+body.sala .scegli > .aiuto, body.sala .stat > .aiuto, body.sala .interr, body.sala .installa {
+  padding: 10px 12px; border-radius: 12px; color: #ead7d1; background: rgba(26, 5, 9, .82); border: 1px solid #4a2830;
+}
+body.sala .interr { margin-top: 6px; color: var(--testo); }
+body.sala .installa { border: 1px dashed var(--oro); color: var(--oro); }
+body.sala .benvenuto > .aiuto:first-of-type { background: none; border: 0; text-shadow: 0 1px 3px #000, 0 0 10px #000; }
+body.sala .cat { padding: 4px 12px; border-radius: 12px; background: var(--pannello); border: 1px solid var(--linea); }
+body.sala .cat li:last-child { border-bottom: 0; }
+body.sala .caricamento { color: #ecd3b4; }
+body.sala .pg-promo { background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--pg-col) 38%, #1a0509) 0, #1a0509 70%); }

@@ -89,9 +89,8 @@ const SCHEDE_NAV = [
   ['profilo', '👤', 'Profilo'],
 ];
 const CON_NAV = SCHEDE_NAV.map(([id]) => id);
-// Schermate con lo sfondo da casinò (sala.css); in quelle "quiete" è più buio, per leggere bene
-const SALA_QUIETA = ['pc-lezione', 'pc-test'];
-const SALA = ['mappa', 'album', 'premium', 'pc-benvenuto', 'pc-risultato', 'pc-fine', ...SALA_QUIETA];
+// Lo sfondo da casinò (sala.css) è in tutta l'app; dove si gioca o si legge molto è più buio
+const SALA_QUIETA = ['pc-lezione', 'pc-test', 'allena', 'mano', 'range', 'statistiche', 'impostazioni', 'missioni', 'traguardi', 'personalizza'];
 
 function navGiu() {
   return `<nav class="nav-giu" aria-label="Sezioni">${SCHEDE_NAV.map(([id, ic, nome]) => `<button class="${S.schermata === id ? 'on' : ''}" data-a="tab" data-v="${id}" ${S.schermata === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${ic}</span><small>${nome}</small></button>`).join('')}</nav>`;
@@ -103,7 +102,7 @@ function disegna() {
   if (S.schermata === 'mappa' && !P.stato().percorso?.esperienza) S.schermata = 'pc-benvenuto';
   const f = SCHERMATE[S.schermata] || SCHERMATE.mappa;
   applicaTema();
-  document.body.classList.toggle('sala', SALA.includes(S.schermata));
+  document.body.classList.add('sala');
   document.body.classList.toggle('sala-quieta', SALA_QUIETA.includes(S.schermata));
   const nav = CON_NAV.includes(S.schermata);
   app.classList.toggle('con-nav', nav);
