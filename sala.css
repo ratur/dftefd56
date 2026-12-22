@@ -1,0 +1,107 @@
+/* La sala: lo sfondo da casinò del Percorso. Pareti di velluto rosso trapuntato, luci calde,
+   zoccolo di mogano con filetti d'oro e pavimento a quadrettoni rossi e neri.
+   Il disegno sta in un livello fermo dietro all'app (#sala in index.html): si accende con la
+   classe "sala" sul <body> (vedi SALA in src/app.js). Con "sala-quieta" (lezioni e test) è più
+   buio, per leggere bene. Da caricare per ultimo: qui si riscaldano anche i colori dei pannelli. */
+
+#sala { display: none; }
+body.sala { background: none; }
+html:has(body.sala) { background: #1a0509; }
+body.sala #sala {
+  --pavimento: max(200px, 31vh);
+  display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  contain: strict;
+}
+.sala-parete {
+  position: absolute; inset: 0 0 var(--pavimento);
+  background: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2272%22 height=%2288%22 viewBox=%220 0 72 88%22%3E%3Cdefs%3E%3CradialGradient id=%22v%22 cx=%22.42%22 cy=%22.34%22 r=%22.72%22%3E%3Cstop offset=%220%22 stop-color=%22%23a3263a%22/%3E%3Cstop offset=%22.45%22 stop-color=%22%237a1626%22/%3E%3Cstop offset=%22.8%22 stop-color=%22%23520c18%22/%3E%3Cstop offset=%221%22 stop-color=%22%2334060e%22/%3E%3C/radialGradient%3E%3CradialGradient id=%22b%22 cx=%22.35%22 cy=%22.3%22 r=%22.8%22%3E%3Cstop offset=%220%22 stop-color=%22%23f3cf7a%22/%3E%3Cstop offset=%22.55%22 stop-color=%22%23b07f2a%22/%3E%3Cstop offset=%221%22 stop-color=%22%235c3c0e%22/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width=%2272%22 height=%2288%22 fill=%22%2334060e%22/%3E%3Cg fill=%22url(%23v)%22%3E%3Cpath d=%22M36 1Q52 26 71 44Q52 62 36 87Q20 62 1 44Q20 26 36 1Z%22/%3E%3Cpath id=%22q%22 d=%22M0 -43Q16 -18 35 0Q16 18 0 43Q-16 18 -35 0Q-16 -18 0 -43Z%22/%3E%3Cpath d=%22M72 -43Q88 -18 107 0Q88 18 72 43Q56 18 37 0Q56 -18 72 -43Z%22/%3E%3Cpath d=%22M0 45Q16 70 35 88Q16 106 0 131Q-16 106 -35 88Q-16 70 0 45Z%22/%3E%3Cpath d=%22M72 45Q88 70 107 88Q88 106 72 131Q56 106 37 88Q56 70 72 45Z%22/%3E%3C/g%3E%3Cg fill=%22url(%23b)%22%3E%3Ccircle cx=%2236%22 cy=%220%22 r=%223%22/%3E%3Ccircle cx=%2236%22 cy=%2288%22 r=%223%22/%3E%3Ccircle cx=%220%22 cy=%2244%22 r=%223%22/%3E%3Ccircle cx=%2272%22 cy=%2244%22 r=%223%22/%3E%3C/g%3E%3C/svg%3E") center bottom / 72px 88px;
+}
+/* luci: due applique calde ai lati, buio verso l'alto e gli angoli */
+.sala-parete::after {
+  content: ""; position: absolute; inset: 0;
+  background:
+    radial-gradient(60% 46% at 0% 26%, rgba(255, 190, 96, .42), transparent 72%),
+    radial-gradient(60% 46% at 100% 26%, rgba(255, 190, 96, .42), transparent 72%),
+    radial-gradient(90% 80% at 50% 45%, rgba(20, 2, 6, .56), rgba(20, 2, 6, .34) 60%, rgba(12, 1, 4, .72) 100%);
+}
+.sala-zoccolo {
+  position: absolute; left: 0; right: 0; bottom: var(--pavimento); height: 30px;
+  background:
+    linear-gradient(#f3cf7a, #9a6c20) 0 0 / 100% 3px no-repeat,
+    linear-gradient(#d9a84a, #6e4a14) 0 100% / 100% 3px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 88px, rgba(0, 0, 0, .35) 88px 90px, rgba(255, 210, 150, .12) 90px 91px),
+    linear-gradient(#5a2a1a, #33130c 55%, #210a06);
+  box-shadow: 0 -6px 16px rgba(0, 0, 0, .5);
+}
+.sala-pavimento {
+  position: absolute; left: 0; right: 0; bottom: 0; height: var(--pavimento);
+  overflow: hidden; perspective: 260px; perspective-origin: 50% 0; background: #14060a;
+}
+.sala-quadri {
+  position: absolute; left: 50%; top: 0; width: max(2400px, 320vw); height: 1100px; margin-left: calc(max(2400px, 320vw) / -2);
+  transform: rotateX(64deg); transform-origin: 50% 0;
+  background: conic-gradient(#8f1727 25%, #160a0d 0 50%, #8f1727 0 75%, #160a0d 0) 50% 0 / 108px 108px;
+}
+/* ombra del muro in fondo, riflesso delle luci sul lucido, buio davanti */
+.sala-zoccolo::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 100%; height: var(--pavimento);
+  background:
+    radial-gradient(46% 70% at 50% 34%, rgba(255, 205, 130, .24), transparent 75%),
+    linear-gradient(rgba(8, 1, 3, .82), rgba(8, 1, 3, .2) 38%, rgba(8, 1, 3, .5));
+}
+body.sala-quieta #sala::after { content: ""; position: absolute; inset: 0; background: rgba(16, 3, 7, .62); }
+
+/* --- colori caldi al posto dei verdi, solo nelle schermate della sala */
+body.sala {
+  --sfondo: #1a0509; --pannello: #26131a; --pannello2: #321a22; --linea: #5c343d; --tenue: #ceb3ae;
+}
+body.sala .pc-mappa-su, body.sala .barra-su {
+  background: linear-gradient(rgba(48, 13, 21, .97), rgba(34, 8, 14, .95)); border-bottom: 1px solid #b98a3c;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .45);
+}
+body.sala .pc-mappa-titolo { color: #f6d893; }
+body.sala .pc-chip-serie, body.sala .pc-chip-album, body.sala .pc-energia { background: #19070b; border-color: #7a5427; }
+body.sala .nav-giu {
+  background: linear-gradient(rgba(48, 13, 21, .97), rgba(26, 5, 9, .98)); border-top: 1px solid #b98a3c;
+}
+body.sala .pc-lez-su { background: none; }
+body.sala .pc-lez-su::before {
+  content: ""; position: absolute; inset: 0 -14px; z-index: -1; background: #22080e; border-bottom: 1px solid #7a5427;
+}
+body.sala .pc-teoria .pc-piede { background: linear-gradient(transparent, rgba(22, 4, 8, .94) 30%); }
+body.sala .pc-avanz, body.sala .pc-en-barra i, body.sala .pc-album-barra { background: #45222b; }
+body.sala .pc-puntini i { background: #5c343d; }
+body.sala .pc-sec, body.sala .pc-opz { box-shadow: 0 4px 0 #14060a; }
+
+/* mappa: contorni e ombre, perché si legga anche sopra velluto e quadrettoni */
+body.sala .pc-unita-testa { border: 1px solid rgba(255, 226, 160, .4); box-shadow: 0 4px 0 color-mix(in srgb, var(--u) 55%, #000), 0 10px 22px rgba(0, 0, 0, .45); }
+body.sala .pc-unita-testa.bloccata { background: #351b23; border-color: #6b4148; box-shadow: 0 4px 0 #180a0f, 0 10px 22px rgba(0, 0, 0, .45); }
+body.sala .pc-nodo { box-shadow: 0 0 0 3px rgba(20, 4, 8, .7), 0 7px 0 3px color-mix(in srgb, var(--u) 55%, #000), 0 14px 16px rgba(0, 0, 0, .5); }
+body.sala .pc-nodo:active:not(:disabled) { box-shadow: 0 0 0 3px rgba(20, 4, 8, .7), 0 2px 0 3px color-mix(in srgb, var(--u) 55%, #000); }
+body.sala .pc-nodo.st-perfetta { box-shadow: 0 0 0 3px rgba(20, 4, 8, .7), 0 7px 0 3px #8f6a1c, 0 14px 16px rgba(0, 0, 0, .5); }
+body.sala .pc-nodo.st-bloccata { background: #47262f; box-shadow: 0 0 0 3px rgba(20, 4, 8, .7), 0 7px 0 3px #211015, 0 14px 16px rgba(0, 0, 0, .5); }
+body.sala .pc-linee path { stroke: #f0cf8a66; }
+body.sala .pc-linee path.on { stroke: #f3cf7a; }
+body.sala .pc-stelle { padding: 2px 6px; border-radius: 9px; background: rgba(20, 4, 8, .72); }
+body.sala .pc-stelle i { color: #6b4148; }
+body.sala .pc-stelle i.on { color: var(--oro); }
+body.sala .pc-nodo-titolo { width: max-content; max-width: 160px; padding: 3px 9px; border-radius: 10px; color: #fff; background: rgba(20, 4, 8, .78); }
+body.sala .pc-scrigno-box small { padding: 2px 8px; border-radius: 9px; color: #f0d9b0; background: rgba(20, 4, 8, .72); }
+body.sala .pc-guida { filter: drop-shadow(0 6px 8px rgba(0, 0, 0, .5)); }
+body.sala .pc-unita.st-bloccata .pc-guida { filter: grayscale(.8) brightness(.62); }
+
+/* album */
+body.sala .pc-album-voce:not(.preso) b { color: #a07f80; }
+body.sala .pc-ades-buio { background: #19070b; color: #6b4148; border-color: #6b4148; }
+
+/* scritte appoggiate direttamente sul velluto */
+body.sala .pc-chi small, body.sala .pc-carte-gruppo > small, body.sala .pc-lez-etichetta,
+body.sala .pc-album-gruppo, body.sala .pc-album-gruppo small, body.sala .pc-aiuto, body.sala .pc-link,
+body.sala .pc-fine-titolo, body.sala .pc-fine-sotto { text-shadow: 0 1px 3px #000, 0 0 10px rgba(0, 0, 0, .8); }
+body.sala .pc-chi small, body.sala .pc-carte-gruppo > small, body.sala .pc-album-gruppo:not(.r-epico):not(.r-raro) { color: #ecd3b4; }
+body.sala .pc-aiuto, body.sala .pc-link, body.sala .pc-fine-sotto { color: #ecdcd6; }
+body.sala .pc-stella-grande:not(.on) { color: #4a262e; }
+
+/* lo sfondo sta su un livello suo: scorrendo non si ridisegna */
+body.sala #sala { will-change: transform; }
+body.sala .pc-mappa-su, body.sala .barra-su, body.sala .nav-giu { backdrop-filter: none; }

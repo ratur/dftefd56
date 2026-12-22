@@ -4,7 +4,7 @@
 //
 // Quando aggiungi o togli file all'app, aggiorna FILE e alza VERSIONE.
 
-const VERSIONE = 'gto-v8';
+const VERSIONE = 'gto-v9';
 
 const FILE = [
   './',
@@ -51,6 +51,7 @@ const FILE = [
   './src/solver/worker.js',
   './src/solver/strade.js',
   './percorso.css',
+  './sala.css',
   './src/percorso/motore.js',
   './src/percorso/energia.js',
   './src/percorso/generatori.js',

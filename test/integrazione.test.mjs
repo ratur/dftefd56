@@ -161,15 +161,16 @@ sezione('Service worker e pagina');
   const fs = await import('node:fs');
   const url = (f) => new URL('../' + f, import.meta.url);
   const sw = fs.readFileSync(url('sw.js'), 'utf8');
-  verifica(/const VERSIONE = 'gto-v8'/.test(sw), 'VERSIONE gto-v8');
+  verifica(/const VERSIONE = 'gto-v9'/.test(sw), 'VERSIONE gto-v9');
   const file = [...sw.matchAll(/^ {2}'\.\/([^']*)',$/gm)].map((m) => m[1]).filter(Boolean);
   const mancanti = file.filter((f) => !fs.existsSync(url(f)));
   verifica(!mancanti.length, 'tutti i file della cache esistono ' + mancanti.join(', '));
-  for (const f of ['percorso.css', 'src/percorso/motore.js', 'src/percorso/energia.js', 'src/percorso/generatori.js', 'src/percorso/indice.js',
+  for (const f of ['percorso.css', 'sala.css', 'src/percorso/motore.js', 'src/percorso/energia.js', 'src/percorso/generatori.js', 'src/percorso/indice.js',
     'src/percorso/contenuti/base.js', 'src/percorso/contenuti/intermedio.js', 'src/percorso/contenuti/avanzato.js', 'src/ui/percorso.js', 'src/ui/personaggi.js', 'src/percorso/premi.js']) {
     verifica(file.includes(f), 'in cache: ' + f);
   }
   verifica(fs.readFileSync(url('index.html'), 'utf8').includes('href="percorso.css"'), 'percorso.css nella pagina');
+  verifica(/href="sala\.css"/.test(fs.readFileSync(url('index.html'), 'utf8')) && fs.readFileSync(url('index.html'), 'utf8').includes('id="sala"'), 'sfondo della sala nella pagina');
 }
 
 console.log(`\nRisultato: ${ok} ok, ${ko} falliti`);
