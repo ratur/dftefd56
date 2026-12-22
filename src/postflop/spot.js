@@ -19,6 +19,9 @@
 // stackInizio (piatto e stack effettivo a inizio strada), rilanci (quanti rilanci sulla strada) e
 // azioniStrada ([{ pos, id, importo }]: le azioni della strada in ordine, importo = totale messo
 // sulla strada da chi agisce). Servono al solver (percorso nell'albero) e alla libreria dei flop.
+// rangeHero/rangeVillain sono i range ristretti da TUTTE le azioni fatte (anche su questa strada,
+// per la strategia a regole); rangeHeroInizio/rangeVillainInizio quelli di inizio strada, la
+// radice dell'albero del solver (che segue azioniStrada e restringe da sé).
 
 import { rangeDopo, tagliaRilancio, STACK_DISPONIBILI } from '../motore/range.js';
 import { nuovoMazzo, mescola, comboDi } from '../motore/carte.js';
@@ -232,6 +235,8 @@ function tentativo(rng, filtro, forzaCall) {
     let azioniStrada = [];
     let agito = { hero: false, villain: false };
     let eventi = [];
+    // range di inizio strada: la radice dell'albero del solver (che poi segue azioniStrada)
+    const rangeInizio = { hero: giocatori.hero.range, villain: giocatori.villain.range };
 
     const sitPer = (chi) => {
       const io = giocatori[chi], lui = giocatori[altroDi(chi)];
@@ -241,6 +246,7 @@ function tentativo(rng, filtro, forzaCall) {
         daPagare: r2(Math.max(0, inv[altroDi(chi)] - inv[chi])), puntataVillain: r2(inv[altroDi(chi)]),
         ruolo: io.ruolo, inPosizione: io.ip, rangeHero: io.range, rangeVillain: lui.range, tipoPiatto,
         heroPos: io.pos, villainPos: lui.pos,
+        rangeHeroInizio: rangeInizio[chi], rangeVillainInizio: rangeInizio[altroDi(chi)],
         potInizio, stackInizio, rilanci, azioniStrada: azioniStrada.map((a) => ({ ...a })),
       };
     };

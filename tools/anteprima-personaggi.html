@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Anteprima personaggi e adesivi</title>
+<link rel="stylesheet" href="../style.css">
+<style>
+  #app { padding: 6px 14px 80px; }
+  h2 { font-size: 15px; color: var(--oro); margin: 26px 0 4px; border-top: 1px solid var(--linea); padding-top: 14px; }
+  .nota-ant { color: var(--tenue); font-size: 12px; margin: 0 0 8px; }
+  .fila { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+  .cella { display: flex; flex-direction: column; align-items: center; gap: 2px; background: var(--pannello); border: 1px solid var(--linea); border-radius: 14px; padding: 8px 6px 6px; min-width: 64px; }
+  .cella small { font-size: 10.5px; }
+  .pers { margin-bottom: 18px; }
+  .pers h3 { margin: 14px 0 6px; display: flex; align-items: center; gap: 8px; }
+  .pallino { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .adesivi { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+  .adesivi .cella { padding: 10px 6px; text-align: center; }
+  .adesivi b { font-size: 12px; line-height: 1.2; }
+  .adesivi code { font-size: 9.5px; color: var(--tenue); word-break: break-all; }
+  .r-raro { color: #cfd8e3; } .r-epico { color: var(--oro); } .r-comune { color: var(--tenue); }
+  .comandi { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  .fumetto-demo { display: flex; gap: 10px; align-items: flex-end; background: var(--pannello); border: 1px solid var(--linea); border-radius: 16px; padding: 12px; max-width: 380px; }
+  .fumetto-demo p { margin: 0; background: var(--pannello2); border: 1px solid var(--linea); border-radius: 14px 14px 14px 4px; padding: 10px 12px; font-size: 14.5px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <h2>Personaggi del Percorso</h2>
+  <p class="nota-ant">Tutte le espressioni a 48, 96 e 160 px. Tocca "animati" per vedere il respiro (e il saltello in festa).</p>
+  <div class="comandi">
+    <button class="chip" id="anim">Animati: no</button>
+    <button class="chip" id="chiaro">Fondo chiaro: no</button>
+  </div>
+  <div class="fumetto-demo" id="demo"></div>
+  <div id="personaggi"></div>
+  <h2>Ripieghi</h2>
+  <p class="nota-ant">personaggio('boh', 'boh') e adesivo('boh'): niente errori.</p>
+  <div class="fila" id="ripieghi"></div>
+  <h2>Adesivi</h2>
+  <p class="nota-ant">Bordo bianco = comune, argento = raro, oro con scintille = epico. Sotto, gli stessi a 40 px.</p>
+  <div class="adesivi" id="adesivi"></div>
+  <div class="fila" id="adesivi-mini" style="margin-top:14px"></div>
+</div>
+<script type="module">
+import { personaggio, adesivo, PERSONAGGI, ESPRESSIONI, ADESIVI } from '../src/ui/personaggi.js';
+
+let animato = false;
+function disegna() {
+  document.getElementById('demo').innerHTML = personaggio('regina', 'normale', { dimensione: 72, animato })
+    + '<p>Ciao! Sono la Regina di Picche. Ti insegno il poker, una carta alla volta.</p>';
+  document.getElementById('personaggi').innerHTML = PERSONAGGI.map((p) => `
+    <div class="pers">
+      <h3><span class="pallino" style="background:${p.colore}"></span>${p.nome} <small>(${p.id})</small></h3>
+      ${[160, 96, 48].map((d) => `<div class="fila" style="margin-bottom:8px">${ESPRESSIONI.map((e) => `
+        <div class="cella">${personaggio(p.id, e, { dimensione: d, animato })}<small>${d === 96 ? e : ''}</small></div>`).join('')}</div>`).join('')}
+    </div>`).join('');
+  document.getElementById('ripieghi').innerHTML = [
+    personaggio('boh', 'boh', { dimensione: 72, animato }), personaggio('asso', 'boh', { dimensione: 72 }), personaggio(), adesivo('adesivo-boh'), adesivo(),
+  ].map((s) => `<div class="cella">${s}</div>`).join('');
+  document.getElementById('adesivi').innerHTML = ADESIVI.map((a) => `
+    <div class="cella">${adesivo(a.id, { dimensione: 80 })}<b>${a.nome}</b><small class="r-${a.rarita}">${a.rarita} · ${a.tipo}</small><code>${a.id}</code></div>`).join('');
+  document.getElementById('adesivi-mini').innerHTML = ADESIVI.map((a) => adesivo(a.id, { dimensione: 40 })).join('');
+}
+document.getElementById('anim').onclick = (ev) => { animato = !animato; ev.target.textContent = 'Animati: ' + (animato ? 'sì' : 'no'); disegna(); };
+document.getElementById('chiaro').onclick = (ev) => {
+  const on = document.body.style.background !== 'rgb(238, 243, 239)';
+  document.body.style.background = on ? '#eef3ef' : '';
+  ev.target.textContent = 'Fondo chiaro: ' + (on ? 'sì' : 'no');
+};
+disegna();
+</script>
+</body>
+</html>

@@ -85,8 +85,63 @@ function vuoto() {
     storicoElo: { preflop: [], postflop: [], mano: [], medio: [] },
     missioni: null, // vedi missioni.js (assicuraMissioni)
     tema: { ...TEMA_BASE }, // tavolo, dorso, cornice scelti fra gli sblocchi
+    percorso: percorsoVuoto(), // il corso alla Duolingo (src/percorso/, docs/percorso-contratto.md)
     versione: VERSIONE_DATI,
   };
+}
+
+// --- Percorso ------------------------------------------------------------------
+// dati.percorso: { esperienza, testFatto, unitaPartenza, livello, lezioni: { id: { stelle, volte,
+//   ultima, errori } }, adesivi, unitaFinite, serieGiorni, serieMigliore, ultimoGiorno, xp, ripassi,
+//   energia: { valore, aggiornata }, premium, monetizzazione, contatoreAllenamento, pubblicitaViste }
+// Le regole (sblocchi, stelle, XP di una lezione) sono in src/percorso/motore.js; qui solo il
+// formato salvato e la registrazione degli XP nel profilo.
+export const ESPERIENZE = ['mai', 'regole', 'amici', 'online', 'teoria'];
+
+export function percorsoVuoto() {
+  return {
+    esperienza: null, testFatto: false, unitaPartenza: 1, livello: null,
+    lezioni: {}, adesivi: [], unitaFinite: [],
+    serieGiorni: 0, serieMigliore: 0, ultimoGiorno: null, xp: 0, ripassi: 0,
+    energia: { valore: null, aggiornata: null }, // valore null = piena
+    premium: false, monetizzazione: false, contatoreAllenamento: 0, pubblicitaViste: 0,
+  };
+}
+
+// completa (o ripara) il blocco percorso di un profilo: i profili di prima non ce l'hanno
+export function normalizzaPercorso(p) {
+  const base = percorsoVuoto();
+  const src = p && typeof p === 'object' ? p : {};
+  const out = { ...base, ...src };
+  out.esperienza = ESPERIENZE.includes(src.esperienza) ? src.esperienza : null;
+  out.testFatto = src.testFatto === true;
+  out.unitaPartenza = Math.max(1, Math.floor(num(src.unitaPartenza, 1)));
+  out.livello = typeof src.livello === 'string' ? src.livello : null;
+  out.lezioni = {};
+  if (src.lezioni && typeof src.lezioni === 'object') {
+    for (const [id, l] of Object.entries(src.lezioni)) {
+      if (!l || typeof l !== 'object') continue;
+      out.lezioni[id] = {
+        ...l,
+        stelle: Math.max(0, Math.min(3, Math.floor(num(l.stelle)))),
+        volte: Math.max(0, Math.floor(num(l.volte))),
+        ultima: typeof l.ultima === 'string' ? l.ultima : null,
+      };
+    }
+  }
+  out.adesivi = Array.isArray(src.adesivi) ? [...new Set(src.adesivi.filter((x) => typeof x === 'string'))] : [];
+  out.unitaFinite = Array.isArray(src.unitaFinite) ? [...new Set(src.unitaFinite.filter((x) => typeof x === 'string'))] : [];
+  for (const k of ['serieGiorni', 'serieMigliore', 'xp', 'ripassi', 'contatoreAllenamento', 'pubblicitaViste']) out[k] = Math.max(0, Math.floor(num(src[k])));
+  out.serieMigliore = Math.max(out.serieMigliore, out.serieGiorni);
+  out.ultimoGiorno = typeof src.ultimoGiorno === 'string' ? src.ultimoGiorno : null;
+  const e = src.energia && typeof src.energia === 'object' ? src.energia : {};
+  out.energia = {
+    valore: Number.isFinite(e.valore) ? Math.max(0, e.valore) : null,
+    aggiornata: Number.isFinite(e.aggiornata) ? e.aggiornata : null,
+  };
+  out.premium = src.premium === true;
+  out.monetizzazione = src.monetizzazione === true;
+  return out;
 }
 
 const TEMA_BASE = { tavolo: 'classico', dorso: 'classico', cornice: 'classico' };
@@ -288,6 +343,7 @@ export function normalizza(d) {
     if (typeof id === 'string' && SBLOCCHI.some((x) => x.tipo === k && x.id === id)) out.tema[k] = id;
   }
   out.missioni = src.missioni && typeof src.missioni === 'object' ? src.missioni : null;
+  out.percorso = normalizzaPercorso(src.percorso);
   out.situazioni = src.situazioni && typeof src.situazioni === 'object' ? { ...src.situazioni } : {};
   for (const [k, s] of Object.entries(out.situazioni)) {
     if (!s || typeof s !== 'object') { delete out.situazioni[k]; continue; }
@@ -884,6 +940,28 @@ export function registraManoFinita(bb, aderenza) {
   const sblocchi = nuoviSblocchi(lvPrima, lvDopo);
   salva();
   return { bonus, traguardi, missioni, sblocchi, salitoDiLivello: lvDopo > lvPrima ? lvDopo : null };
+}
+
+// Fine di una lezione del Percorso. `esito` è il risultato di chiudiLezione(stato(), id, esiti)
+// di src/percorso/motore.js, che ha già aggiornato dati.percorso (stelle, adesivi, serie): qui gli
+// XP della lezione si sommano a quelli dell'app (livelli, sblocchi, traguardi), le missioni vedono
+// l'evento { tipo: 'lezione' } e il profilo si salva.
+export function registraLezione(esito) {
+  dati.percorso = normalizzaPercorso(dati.percorso);
+  const lvPrima = livello().n;
+  const xp = Math.max(0, Math.round(num(esito?.xp)));
+  dati.xp += xp;
+  const g = oggi();
+  assicuraMissioni(dati, g, puntiDeboli(3, dati));
+  const missioni = aggiornaMissioni(dati, {
+    tipo: 'lezione', giorno: g, lezione: esito?.id || null, stelle: num(esito?.stelle), xp,
+  });
+  for (const m of missioni) dati.xp += num(m.xp);
+  const traguardi = sblocca();
+  const lvDopo = livello().n;
+  const sblocchi = nuoviSblocchi(lvPrima, lvDopo);
+  salva();
+  return { xp, missioni, traguardi, sblocchi, salitoDiLivello: lvDopo > lvPrima ? lvDopo : null };
 }
 
 // segna i traguardi appena raggiunti e li restituisce (ognuno dà XP in base al livello)

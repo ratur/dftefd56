@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Anteprima percorso</title>
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="../progressione.css">
+<link rel="stylesheet" href="../percorso.css">
+<style>
+  body { padding-bottom: 60px; }
+  .ant { max-width: 480px; margin: 0 auto; padding: 6px 8px 40px; }
+  .ant > h1 { font-size: 18px; color: var(--oro); margin: 12px 6px 4px; }
+  .ant-indice { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px; }
+  .ant-indice a { font-size: 12px; color: var(--testo); background: var(--pannello); border: 1px solid var(--linea); border-radius: 10px; padding: 3px 8px; text-decoration: none; }
+  .ant-sez > h2 { font-size: 14px; color: var(--oro); margin: 26px 6px 6px; border-top: 1px solid var(--linea); padding-top: 12px; }
+  .ant-sez > .nota-ant { color: var(--tenue); font-size: 12px; margin: 0 6px 6px; }
+  /* la cornice contiene anche i pannelli position:fixed (transform crea il loro riferimento) */
+  .cornice { position: relative; height: 740px; overflow: auto; border: 1px dashed var(--linea); border-radius: 14px; transform: translateZ(0); background: var(--sfondo); }
+  .cornice.bassa { height: auto; max-height: none; overflow: visible; padding: 10px; }
+  .cornice .pc-lezione, .cornice .pc-fine, .cornice .pc-benvenuto, .cornice .pc-risultato-test { min-height: 100%; }
+  .cornice .velo { position: absolute; }
+  #ultimo { position: fixed; left: 0; right: 0; bottom: 0; z-index: 99; background: #000d; color: var(--oro); font: 12px monospace; padding: 8px 12px; }
+</style>
+</head>
+<body>
+<div class="ant" id="ant"><h1>Anteprima del Percorso</h1><div class="ant-indice" id="indice"></div></div>
+<div id="ultimo">ultimo data-a: —</div>
+<script type="module">
+import * as P from '../src/ui/percorso.js';
+import * as Pers from '../src/ui/personaggi.js';
+
+// --- dati finti ---------------------------------------------------------------
+const L = (id, titolo, tipo = 'teoria') => ({ id, titolo, tipo, schede: [], esercizi: [] });
+const UNITA = [
+  { id: 'u1', numero: 1, titolo: 'Le carte', descrizione: 'Semi, valori, com\'è fatta una mano', colore: '#3fa36b', icona: '🂡', personaggio: 'regina', adesivo: 'adesivo-carte',
+    lezioni: [L('u1-l1', 'I semi e i valori'), L('u1-l2', 'La mano di 5 carte'), L('u1-l3', 'Carte coperte e board', 'pratica'), L('u1-l4', 'Ripasso', 'ripasso'), L('u1-l5', 'Sfida delle carte', 'sfida')] },
+  { id: 'u2', numero: 2, titolo: 'Le combinazioni', descrizione: 'Dalla carta alta alla scala reale', colore: '#e5534b', icona: '🃏', personaggio: 'asso', adesivo: 'adesivo-scala-reale',
+    lezioni: [L('u2-l1', 'Coppie e tris'), L('u2-l2', 'Scale e colori'), L('u2-l3', 'Chi vince?', 'pratica'), L('u2-l4', 'Il kicker'), L('u2-l5', 'Ripasso', 'ripasso'), L('u2-l6', 'Sfida dello showdown', 'sfida')] },
+  { id: 'u3', numero: 3, titolo: 'Come si gioca una mano', descrizione: 'Bui, giri di puntata, showdown', colore: '#4a8ff0', icona: '♣️', personaggio: 'jack', adesivo: 'adesivo-fiches',
+    lezioni: [L('u3-l1', 'I bui'), L('u3-l2', 'Preflop, flop, turn, river'), L('u3-l3', 'Le azioni', 'pratica'), L('u3-l4', 'Sfida', 'sfida')] },
+  { id: 'u4', numero: 4, titolo: 'Outs e pot odds', descrizione: 'La matematica che serve davvero', colore: '#b583ff', icona: '🧮', personaggio: 're', adesivo: 'adesivo-calcolatrice',
+    lezioni: [L('u4-l1', 'Le outs'), L('u4-l2', 'La regola del 2 e del 4'), L('u4-l3', 'Pot odds'), L('u4-l4', 'Sfida', 'sfida')] },
+];
+const nodi = [];
+UNITA.forEach((u, iu) => u.lezioni.forEach((l, k) => {
+  let stato = 'bloccata', stelle = 0;
+  if (iu === 0) { stato = k === 1 ? 'fatta' : 'perfetta'; stelle = k === 1 ? 2 : 3; }
+  if (iu === 1) { if (k < 2) { stato = k ? 'fatta' : 'perfetta'; stelle = k ? 1 : 3; } else if (k === 2) stato = 'aperta'; }
+  nodi.push({ id: l.id, unita: u.id, lezione: l.id, stato, stelle, posizione: k });
+}));
+const energia = { valore: 15, max: 25, prossimaTra: 14 * 60000, infinita: false };
+
+const es = {
+  scelta: { tipo: 'scelta', concetto: 'combinazioni', personaggio: 'asso', domanda: 'Quale di queste combinazioni è la più forte?', opzioni: [{ testo: 'Doppia coppia', giusta: false, perche: 'La doppia coppia perde contro il tris.' }, { testo: 'Tris', giusta: true }, { testo: 'Coppia', giusta: false }, { testo: 'Carta alta', giusta: false }], spiegazione: 'In ordine: carta alta, coppia, doppia coppia, **tris**. Più è rara, più è forte.' },
+  sceltaLunga: { tipo: 'scelta', concetto: 'fold-equity', personaggio: 'jack', domanda: 'Cos\'è la fold equity?', visuale: { numeri: [{ etichetta: 'Piatto', valore: '10bb' }, { etichetta: 'Puntata', valore: '7bb' }] }, opzioni: [{ testo: 'Il valore che guadagni quando l\'avversario folda alla tua puntata', giusta: true }, { testo: 'La probabilità di avere la mano migliore allo showdown', giusta: false, perche: 'Quella è l\'equity: la fold equity viene dai fold.' }, { testo: 'Quanto devi chiamare rispetto al piatto', giusta: false }], spiegazione: 'Ogni volta che l\'avversario folda, il piatto è tuo anche senza la mano migliore.' },
+  vf: { tipo: 'vero-falso', concetto: 'combinazioni', personaggio: 'regina', affermazione: 'Il colore batte la scala.', giusta: true, visuale: { board: ['2h', '7h', '9h', 'Jh', 'Kh'] }, spiegazione: 'Sì: il colore è più raro della scala, quindi vale di più.' },
+  vincitore: { tipo: 'vincitore', concetto: 'showdown', personaggio: 'asso', domanda: 'Showdown! Chi vince il piatto?', mani: [{ nome: 'Tu', carte: ['As', 'Kd'] }, { nome: 'Luca', carte: ['Qd', 'Qc'] }], board: ['Ah', '7c', '2d', '9s', 'Jh'], spiegazione: 'La tua coppia d\'assi batte la coppia di donne di Luca.' },
+  combinazione: { tipo: 'combinazione', concetto: 'combinazioni', personaggio: 'regina', carte: ['As', 'Ad', 'Kc', 'Kh', '7s', '2d', '9c'], opzioni: ['Coppia', 'Doppia coppia', 'Tris', 'Full'], spiegazione: 'Due assi e due re: **doppia coppia**, col 9 come quinta carta.' },
+  ordina: { tipo: 'ordina', concetto: 'combinazioni', personaggio: 'asso', domanda: 'Metti in ordine dalla più debole alla più forte.', elementi: ['Full', 'Coppia', 'Tris', 'Colore'], giusto: ['Coppia', 'Tris', 'Colore', 'Full'], spiegazione: 'Coppia < tris < colore < full.' },
+  numero: { tipo: 'numero', concetto: 'outs', personaggio: 're', domanda: 'Hai due cuori e ce ne sono altre due sul flop. Quante **outs** hai per il colore?', risposta: 9, tolleranza: 0, unita: 'outs', visuale: { carte: ['Ah', 'Kh'], board: ['7h', '2h', 'Qc'] }, spiegazione: '13 cuori in tutto, 4 li vedi: ne restano **9**.' },
+  numeroPct: { tipo: 'numero', concetto: 'pot-odds', personaggio: 're', domanda: 'Il piatto è 30bb e devi chiamare 10bb. Che equity ti serve?', risposta: 25, tolleranza: 3, unita: '%', visuale: { numeri: [{ etichetta: 'Piatto', valore: '30bb' }, { etichetta: 'Da chiamare', valore: '10bb' }] }, spiegazione: '10 / (30 + 10) = **25%**.' },
+  numeroCombo: { tipo: 'numero', concetto: 'blocker', personaggio: 'jack', domanda: 'Hai A♠ in mano. Quante combo di AA può avere l\'avversario?', risposta: 3, tolleranza: 0, unita: 'combo', visuale: { carte: ['As', 'Kd'] }, spiegazione: 'Senza blocker AA ha 6 combo: col tuo asso ne restano **3**.' },
+  numeroSpr: { tipo: 'numero', concetto: 'spr', personaggio: 're', domanda: 'Piatto 20bb al flop, 80bb dietro. Quanto è lo SPR?', risposta: 4, tolleranza: 0.2, unita: '', spiegazione: 'SPR = stack / piatto = 80 / 20 = **4**.' },
+  decisione: { tipo: 'decisione', concetto: 'apertura', personaggio: 'jack', domanda: 'Tutti foldano fino a te, al bottone. Hai **A♥ J♦**. Cosa fai?', spot: { modo: 'preflop', tipo: 'rfi', hero: 'BTN', mano: 'AJo' }, carte: ['Ah', 'Jd'], spiegazione: 'AJo al bottone si apre sempre: è nella parte alta del range.' },
+  decisionePost: { tipo: 'decisione', concetto: 'cbet', personaggio: 'jack', domanda: 'Hai aperto e il BB ha chiamato. Flop asciutto: c-bet?', spot: { modo: 'postflop', filtro: { strada: 'flop' } }, carte: ['Kh', 'Kd'], board: ['Qh', '7c', '2s'], azioni: [{ id: 'check', etichetta: 'Check' }, { id: 'bet33', etichetta: 'Punta 33%' }, { id: 'bet75', etichetta: 'Punta 75%' }], situazione: 'BTN contro BB, piatto 5,5bb, 97,5bb dietro.', spiegazione: 'Su un board così asciutto si punta piccolo e spesso.' },
+};
+const dopo = {
+  scelta: { i: 3, n: 8, risposta: 0, esito: { giusta: false, giustaRisposta: 1, spiegazione: es.scelta.spiegazione } },
+  sceltaLunga: { i: 4, n: 8, risposta: 0, esito: { giusta: true }, serie: 4, xp: 2 },
+  vf: { i: 1, n: 8, risposta: 'vero', esito: { giusta: true }, serie: 2 },
+  vincitore: { i: 5, n: 8, risposta: 1, esito: { giusta: false, giustaRisposta: 0, dettagli: { combinazioni: ['Coppia d\'assi', 'Coppia di donne'] } } },
+  combinazione: { i: 2, n: 8, risposta: 2, esito: { giusta: false, giustaRisposta: 'Doppia coppia' } },
+  ordina: { i: 6, n: 8, selezione: [1, 3, 2, 0], esito: { giusta: false } },
+  numero: { i: 2, n: 6, selezione: '9', risposta: 9, esito: { giusta: true } },
+  numeroPct: { i: 3, n: 6, selezione: '33', risposta: 33, esito: { giusta: false } },
+  numeroCombo: { i: 4, n: 6, selezione: '6', risposta: 6, esito: { giusta: false } },
+  numeroSpr: { i: 5, n: 6, selezione: '4', risposta: 4, esito: { giusta: true } },
+  decisione: { i: 7, n: 8, risposta: 'fold', esito: { giusta: false, giustaRisposta: 'raise', dettagli: { freq: { raise: 1, fold: 0 }, voto: 'errore' } } },
+  decisionePost: { i: 4, n: 8, risposta: 'bet33', esito: { giusta: true, giustaRisposta: 'bet33', dettagli: { freq: { check: 0.22, bet33: 0.71, bet75: 0.07 }, voto: 'perfetto' } } },
+};
+const prima = { ordina: { i: 6, n: 8, selezione: [1, 2] }, numero: { i: 2, n: 6, selezione: '' }, numeroPct: { i: 3, n: 6, selezione: '2' } };
+
+const schede = [
+  { personaggio: 'regina', espressione: 'felice', testo: 'Un mazzo ha **52 carte**: 4 semi, 13 valori per seme. L\'asso è la carta più alta.', visuale: { carte: ['As', 'Kh', 'Qd', 'Jc'] } },
+  { personaggio: 'jack', espressione: 'pensa', testo: 'La **fold equity** è quello che guadagni quando l\'altro folda.\nPiù è probabile il fold, più il bluff rende.', visuale: { tavolo: { heroPos: 'BTN', pot: 6.5, posti: [{ pos: 'UTG', stato: 'fold' }, { pos: 'HJ', stato: 'fold' }, { pos: 'CO', stato: 'fold' }, { pos: 'BTN', stato: 'hero', puntata: 2.5 }, { pos: 'SB', stato: 'fold' }, { pos: 'BB', stato: 'attivo', puntata: 1 }] }, carte: ['Ah', '5h'], board: ['Kc', '8d', '3s'] } },
+  { personaggio: 're', espressione: 'normale', testo: 'Queste sono le mani che si aprono da UTG: poche, e tutte forti.', visuale: { griglia: { evidenzia: ['AA', 'KK', 'QQ', 'JJ', 'TT', '99', 'AKs', 'AQs', 'AJs', 'ATs', 'KQs', 'KJs', 'QJs', 'JTs', 'AKo', 'AQo'] } } },
+];
+
+// --- sezioni --------------------------------------------------------------------
+const sezioni = [
+  ['mappa', 'Mappa del percorso', 'Unità 1 fatta (stelle, corona, adesivo), unità 2 in corso (INIZIA che pulsa), unità 3-4 bloccate. Energia accesa.', () => P.mappaPercorso(nodi, UNITA, { energia, serie: 6, adesivi: 4 }), 'alta'],
+  ['mappa-spenta', 'Mappa con la monetizzazione spenta', 'Senza energia: l\'app non la passa.', () => P.mappaPercorso(nodi.slice(0, 11), UNITA.slice(0, 2), { serie: 0 })],
+  ['teoria-1', 'Scheda di teoria 1/3', '', () => P.schedaTeoria(schede[0], 0, 3)],
+  ['teoria-2', 'Scheda di teoria 2/3 (tavolo)', '', () => P.schedaTeoria(schede[1], 1, 3)],
+  ['teoria-3', 'Scheda di teoria 3/3 (griglia)', '', () => P.schedaTeoria(schede[2], 2, 3)],
+];
+for (const k of Object.keys(es)) {
+  sezioni.push([`${k}-prima`, `Esercizio ${es[k].tipo} (${k}): prima`, '', () => P.esercizioHtml(es[k], prima[k] || { i: (dopo[k] || {}).i || 0, n: (dopo[k] || {}).n || 8, serie: 2 })]);
+  sezioni.push([`${k}-dopo`, `Esercizio ${es[k].tipo} (${k}): dopo la risposta`, '', () => P.esercizioHtml(es[k], dopo[k])]);
+}
+sezioni.push(
+  ['ordina-pieno', 'Ordina: tutto messo, prima di controllare', '', () => P.esercizioHtml(es.ordina, { i: 6, n: 8, selezione: [1, 2, 3, 0] })],
+  ['test-domanda', 'Test iniziale: una domanda', '', () => P.esercizioHtml(es.vincitore, { i: 4, n: 10, test: true, personaggio: 're' })],
+  ['fine-3', 'Fine lezione: 3 stelle, unità finita, adesivo', '', () => P.fineLezione({ stelle: 3, xp: 30, adesivi: ['adesivo-carte'], unitaFinita: { titolo: 'Le carte' }, sbloccate: ['u2-l1'], giuste: 8, totale: 8, id: 'u1-l5', titolo: 'Sfida delle carte' })],
+  ['fine-2', 'Fine lezione: 2 stelle', '', () => P.fineLezione({ stelle: 2, xp: 15, adesivi: [], sbloccate: ['u2-l3'], giuste: 6, totale: 8, id: 'u2-l2', titolo: 'Scale e colori' })],
+  ['fine-0', 'Fine lezione: 0 stelle', '', () => P.fineLezione({ stelle: 0, xp: 2, giuste: 2, totale: 8, id: 'u2-l2' })],
+  ['benvenuto', 'Benvenuto: la domanda', '', () => P.benvenutoPercorso()],
+  ['benvenuto-amici', 'Benvenuto: proposta del test', '', () => P.benvenutoPercorso('amici')],
+  ['benvenuto-mai', 'Benvenuto: mai giocato', '', () => P.benvenutoPercorso('mai')],
+  ['risultato', 'Risultato del test', '', () => P.risultatoTest({ unitaPartenza: 'u3', livello: 'base', spiegazione: 'Le regole e le combinazioni le sai già. Partiamo da **come si gioca una mano**.', giuste: 6, totale: 10 }, UNITA)],
+  ['album', 'Album degli adesivi', '', () => P.albumAdesivi(Pers.ADESIVI || [], (Pers.ADESIVI || []).filter((_, k) => k % 3 !== 2).slice(0, 7).map((a) => a.id)), 'alta'],
+  ['energia', 'Barra energia', 'Piena, a metà, vuota, infinita (premium).', () => [
+    P.barraEnergia({ valore: 25, max: 25, prossimaTra: 0 }), P.barraEnergia(energia), P.barraEnergia({ valore: 0, max: 25, prossimaTra: 23 * 60000 }), P.barraEnergia({ infinita: true }),
+  ].map((h) => `<div style="margin:6px 0">${h}</div>`).join(''), 'bassa'],
+  ['popup-energia', 'Popup: energia finita', '', () => P.mappaPercorso(nodi, UNITA, { energia: { valore: 2, max: 25, prossimaTra: 23 * 60000 } }) + P.popupEnergiaFinita({ valore: 2, max: 25, prossimaTra: 23 * 60000 })],
+  ['pubblicita', 'Pubblicità di prova (anteprima): 10 secondi veri', 'Tocca «Riavvia» per ripartire.', () => P.pubblicitaProva(10)],
+  ['pubblicita-fine', 'Pubblicità di prova: finita', '', () => P.pubblicitaProva(0)],
+  ['premium', 'Pagina Premium', '', () => P.paginaPremium(), 'alta'],
+);
+
+const ant = document.getElementById('ant');
+const indice = document.getElementById('indice');
+for (const [id, titolo, nota, f, tipo] of sezioni) {
+  const s = document.createElement('section');
+  s.className = 'ant-sez';
+  s.id = id;
+  let html;
+  try { html = f(); } catch (e) { html = `<pre style="color:var(--ko);white-space:pre-wrap">${e.stack}</pre>`; }
+  s.innerHTML = `<h2>${titolo}</h2>${nota ? `<p class="nota-ant">${nota}</p>` : ''}<div class="cornice ${tipo || ''}" data-sez="${id}">${html}</div>`;
+  ant.appendChild(s);
+  indice.insertAdjacentHTML('beforeend', `<a href="#${id}">${id}</a>`);
+}
+
+// --- un po' di vita: ordina e numero toccabili, pubblicità che conta davvero ----------
+const vivi = { 'ordina-prima': { sel: [1, 2] }, 'numeroPct-prima': { val: '2' }, 'numero-prima': { val: '' } };
+function ridisegna(id) {
+  const c = document.querySelector(`[data-sez="${id}"]`);
+  if (id === 'ordina-prima') c.innerHTML = P.esercizioHtml(es.ordina, { i: 6, n: 8, selezione: vivi[id].sel });
+  if (id === 'numeroPct-prima') c.innerHTML = P.esercizioHtml(es.numeroPct, { i: 3, n: 6, selezione: vivi[id].val });
+  if (id === 'numero-prima') c.innerHTML = P.esercizioHtml(es.numero, { i: 2, n: 6, selezione: vivi[id].val });
+}
+let timer = null;
+function avviaPubblicita() {
+  const c = document.querySelector('[data-sez="pubblicita"]');
+  let s = 10;
+  clearInterval(timer);
+  c.innerHTML = P.pubblicitaProva(s);
+  timer = setInterval(() => { s--; c.innerHTML = P.pubblicitaProva(s); if (s <= 0) clearInterval(timer); }, 1000);
+}
+document.querySelector('#pubblicita > h2').insertAdjacentHTML('beforeend', ' <button class="chip" id="riavvia">Riavvia</button>');
+document.getElementById('riavvia').onclick = avviaPubblicita;
+avviaPubblicita();
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-a]');
+  if (!el) return;
+  const a = el.dataset.a, v = el.dataset.v;
+  document.getElementById('ultimo').textContent = `ultimo data-a: ${a}${v != null ? ` · data-v: ${v}` : ''}${el.dataset.t ? ` · data-t: ${el.dataset.t}` : ''}`;
+  const sez = el.closest('[data-sez]')?.dataset.sez;
+  if (!vivi[sez]) return;
+  if (a === 'ordina-tocca') { vivi[sez].sel.push(Number(v)); ridisegna(sez); }
+  if (a === 'ordina-annulla') { vivi[sez].sel.pop(); ridisegna(sez); }
+  if (a === 'numero-cifra') { if (!(v === ',' && vivi[sez].val.includes(','))) vivi[sez].val += v; ridisegna(sez); }
+  if (a === 'numero-cancella') { vivi[sez].val = vivi[sez].val.slice(0, -1); ridisegna(sez); }
+});
+</script>
+</body>
+</html>

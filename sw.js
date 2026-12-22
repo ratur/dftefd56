@@ -4,7 +4,7 @@
 //
 // Quando aggiungi o togli file all'app, aggiorna FILE e alza VERSIONE.
 
-const VERSIONE = 'gto-v7';
+const VERSIONE = 'gto-v8';
 
 const FILE = [
   './',
@@ -50,6 +50,17 @@ const FILE = [
   './src/solver/river.js',
   './src/solver/worker.js',
   './src/solver/strade.js',
+  './percorso.css',
+  './src/percorso/motore.js',
+  './src/percorso/energia.js',
+  './src/percorso/generatori.js',
+  './src/percorso/indice.js',
+  './src/percorso/premi.js',
+  './src/percorso/contenuti/base.js',
+  './src/percorso/contenuti/intermedio.js',
+  './src/percorso/contenuti/avanzato.js',
+  './src/ui/percorso.js',
+  './src/ui/personaggi.js',
 ];
 
 // Installazione tollerante: un file per volta, quelli che mancano si saltano.

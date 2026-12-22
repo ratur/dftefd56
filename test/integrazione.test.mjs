@@ -89,6 +89,87 @@ sezione('Migrazione di un profilo vecchio');
   verifica(d.traguardi['elo-preflop-oro'] === 2 && !d.traguardi['elo-preflop-1200'], 'traguardo ELO migrato');
   verifica(d.tema.tavolo === 'classico' && d.missioni?.giornaliere?.length === 3, 'tema e missioni aggiunti');
   verifica(d.impostazioni.suoni === false, 'impostazioni conservate');
+  // il Percorso arriva vuoto: l'app chiederà l'esperienza anche a questo profilo
+  verifica(d.percorso && d.percorso.esperienza === null && d.percorso.monetizzazione === false, 'percorso vuoto nel profilo vecchio');
+}
+
+sezione('Percorso collegato ai progressi');
+{
+  const M = await import('../src/percorso/motore.js');
+  const E = await import('../src/percorso/energia.js');
+  P.azzera();
+  const d = P.stato();
+  verifica(d.percorso.esperienza === null, 'profilo azzerato: esperienza da chiedere');
+  // energia e pubblicità spente di default
+  verifica(E.energia(d).infinita === true && E.puoGiocare(d) && E.consuma(d) === true, 'energia infinita di default');
+  verifica(E.contaAllenamento(d) === false, 'nessuna pubblicità nell\'allenamento di default');
+  // test iniziale adattivo per chi gioca con gli amici
+  M.impostaEsperienza(d, 'amici');
+  const T = M.testIniziale('amici', M.rngDaSeme(7));
+  let giri = 0;
+  while (!T.finito && giri++ < 20) {
+    const es = T.corrente;
+    const c0 = M.correggi(es, es.tipo === 'vero-falso' ? !!es.giusta : 0);
+    M.rispondiTest(T, c0.giusta ? (es.tipo === 'vero-falso' ? !!es.giusta : 0) : c0.giustaRisposta);
+  }
+  verifica(T.finito && T.esiti.length === M.DOMANDE_TEST, 'test di 10 domande finito');
+  const esT = M.esitoTest(T);
+  M.applicaTest(d, esT);
+  P.salva();
+  verifica(d.percorso.testFatto && d.percorso.esperienza === 'amici' && d.percorso.unitaPartenza === esT.unitaPartenza, 'test applicato al profilo');
+  // una lezione intera, con un errore che torna in fondo
+  const nodo = M.nodiMappa(d).find((n) => n.stato === 'aperta');
+  verifica(!!nodo, 'una lezione aperta sulla mappa');
+  const L = M.iniziaLezione(d, nodo.id, M.rngDaSeme(3));
+  const s = M.sessioneLezione(L);
+  let sbagliata = false, passi = 0;
+  while (!s.finita && passi++ < 100) {
+    const es = M.esercizioCorrente(s);
+    const giusta = M.correggi(es, 0);
+    // la prima volta si risponde apposta male (se si può)
+    let r = giusta.giustaRisposta;
+    if (es.tipo === 'scelta' || es.tipo === 'combinazione') r = giusta.dettagli.indiceGiusto;
+    if (es.tipo === 'vincitore') r = es.risposta;
+    if (!sbagliata && es.tipo === 'vero-falso') { r = !es.giusta; sbagliata = true; }
+    M.rispondi(s, r);
+  }
+  verifica(s.finita, 'lezione finita');
+  const xpPrima = d.xp;
+  const esito = M.chiudiLezione(d, L.id, s);
+  const reg = P.registraLezione(esito);
+  verifica(esito.stelle >= 1 && esito.xp > 0 && reg.xp === esito.xp, 'stelle e XP della lezione');
+  verifica(P.stato().xp >= xpPrima + esito.xp, 'XP della lezione nel profilo');
+  verifica(M.statoPercorso(P.stato()).lezioni[L.id].volte === 1, 'lezione registrata');
+  // anteprima della monetizzazione
+  E.impostaMonetizzazione(d, true);
+  verifica(E.energia(d).infinita === false && E.energia(d).valore === E.ENERGIA.max, 'anteprima accesa: energia piena');
+  let lezioni = 0;
+  while (E.puoGiocare(d) && lezioni < 20) { E.consuma(d); lezioni++; }
+  verifica(lezioni === E.ENERGIA.max / E.ENERGIA.costoLezione && !E.puoGiocare(d), 'energia finita dopo 5 lezioni');
+  E.ricaricaConPubblicita(d);
+  verifica(E.puoGiocare(d), 'la pubblicità di prova ridà energia');
+  let pub = 0;
+  for (let i = 0; i < E.ALLENAMENTO_PUBBLICITA_OGNI * 2; i++) if (E.contaAllenamento(d)) pub++;
+  verifica(pub === 2, 'una pubblicità ogni 10 decisioni');
+  E.impostaMonetizzazione(d, false);
+  P.salva();
+  verifica(E.energia(d).infinita, 'anteprima spenta: di nuovo infinita');
+}
+
+sezione('Service worker e pagina');
+{
+  const fs = await import('node:fs');
+  const url = (f) => new URL('../' + f, import.meta.url);
+  const sw = fs.readFileSync(url('sw.js'), 'utf8');
+  verifica(/const VERSIONE = 'gto-v8'/.test(sw), 'VERSIONE gto-v8');
+  const file = [...sw.matchAll(/^ {2}'\.\/([^']*)',$/gm)].map((m) => m[1]).filter(Boolean);
+  const mancanti = file.filter((f) => !fs.existsSync(url(f)));
+  verifica(!mancanti.length, 'tutti i file della cache esistono ' + mancanti.join(', '));
+  for (const f of ['percorso.css', 'src/percorso/motore.js', 'src/percorso/energia.js', 'src/percorso/generatori.js', 'src/percorso/indice.js',
+    'src/percorso/contenuti/base.js', 'src/percorso/contenuti/intermedio.js', 'src/percorso/contenuti/avanzato.js', 'src/ui/percorso.js', 'src/ui/personaggi.js', 'src/percorso/premi.js']) {
+    verifica(file.includes(f), 'in cache: ' + f);
+  }
+  verifica(fs.readFileSync(url('index.html'), 'utf8').includes('href="percorso.css"'), 'percorso.css nella pagina');
 }
 
 console.log(`\nRisultato: ${ok} ok, ${ko} falliti`);

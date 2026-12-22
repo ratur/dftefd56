@@ -17,10 +17,16 @@ import {
   badgeFascia, graficoElo, selettoreGrafico, mappaSituazioni, rigaPerdita, pannelloMissioni,
   schermataPromozione, riepilogoSessione, grigliaSblocchi, avvisoSblocco,
 } from './ui/progressione.js';
+import * as M from './percorso/motore.js';
+import * as E from './percorso/energia.js';
+import { comeSiVincono } from './percorso/premi.js';
+import { PAREGGIO } from './percorso/generatori.js';
+import * as UP from './ui/percorso.js';
+import { ADESIVI } from './ui/personaggi.js';
 
 const app = document.getElementById('app');
 const S = {
-  schermata: 'home',
+  schermata: 'mappa', // si parte dal Percorso; l'allenamento libero è 'home'
   filtri: { preflop: { tipo: 'tutti', posizione: 'tutte', stack: '100' }, postflop: { strada: 'tutte', ruolo: 'tutti', giocatori: 'tutti', stack: '100', rilancio: 'no' }, mano: { posizione: 'tutte', stack: '100' }, casuale: { preflop: 'si', postflop: 'si', mano: 'si' } },
   casuale: false, // modalità casuale: pesca da tutte e tre le modalità
   corrente: null, // spot in gioco
@@ -34,6 +40,11 @@ const S = {
   coda: [], // popup in attesa, in ordine
   gruppo: null, // allenamento mirato su un gruppo di situazioni (id di P.GRUPPI)
   modoGrafico: 'medio',
+  espScelta: null, // risposta alla domanda sull'esperienza, prima del test
+  test: null, // test iniziale in corso: { T, es, i, risposta, esito, selezione }
+  lez: null, // lezione in corso: { L, scheda, sess, es, i, risposta, esito, selezione, serie }
+  fine: null, // esito dell'ultima lezione, per la schermata di fine
+  esitoTest: null,
 };
 
 // ------------------------------------------------------------------ suoni
@@ -64,26 +75,45 @@ function vibra(ms) {
 
 // ------------------------------------------------------------------ navigazione
 function vai(schermata, extra = {}) {
+  if (CON_NAV.includes(schermata)) S.tabPrima = schermata;
   Object.assign(S, { schermata, risposta: null, mostraGriglia: false }, extra);
   disegna();
   window.scrollTo(0, 0);
 }
 
+// Le quattro schermate principali, con la barra di navigazione in basso
+const SCHEDE_NAV = [
+  ['mappa', '🗺️', 'Percorso'],
+  ['home', '🎯', 'Allenamento'],
+  ['album', '🎴', 'Adesivi'],
+  ['profilo', '👤', 'Profilo'],
+];
+const CON_NAV = SCHEDE_NAV.map(([id]) => id);
+
+function navGiu() {
+  return `<nav class="nav-giu" aria-label="Sezioni">${SCHEDE_NAV.map(([id, ic, nome]) => `<button class="${S.schermata === id ? 'on' : ''}" data-a="tab" data-v="${id}" ${S.schermata === id ? 'aria-current="page"' : ''}><span aria-hidden="true">${ic}</span><small>${nome}</small></button>`).join('')}</nav>`;
+}
+
 function disegna() {
-  if (S.schermata === 'home' && P.profiloAttivo()?.nuovo) S.schermata = 'benvenuto';
-  const f = SCHERMATE[S.schermata] || SCHERMATE.home;
+  if ((S.schermata === 'home' || S.schermata === 'mappa') && P.profiloAttivo()?.nuovo) S.schermata = 'benvenuto';
+  // prima volta nel Percorso (profilo nuovo o di prima): la domanda sull'esperienza
+  if (S.schermata === 'mappa' && !P.stato().percorso?.esperienza) S.schermata = 'pc-benvenuto';
+  const f = SCHERMATE[S.schermata] || SCHERMATE.mappa;
   applicaTema();
-  app.innerHTML = f() + (S.popup ? popupHtml() : '');
+  const nav = CON_NAV.includes(S.schermata);
+  app.classList.toggle('con-nav', nav);
+  app.innerHTML = f() + (nav ? navGiu() : '') + (S.popup ? popupHtml() : '');
   if (S.popup?.tipo === 'missioni') chiudiDaSolo(S.popup);
+  if (S.popup?.tipo === 'pubblicita') avviaPubblicita(S.popup);
   if (S.schermata === 'home') {
     const b = document.getElementById('installa');
     if (b) preparaInstallazione(b);
   }
 }
 
-function barraSu(titolo, destra = '') {
+function barraSu(titolo, destra = '', { indietro = 'indietro' } = {}) {
   return `<header class="barra-su">
-    <button class="indietro" data-a="home" aria-label="Indietro">‹</button>
+    ${indietro ? `<button class="indietro" data-a="${indietro}" aria-label="Indietro">‹</button>` : ''}
     <h2>${titolo}</h2>
     <div class="destra">${destra}</div>
   </header>`;
@@ -104,6 +134,7 @@ function home() {
   const tot = d.partite.preflop + d.partite.postflop + d.partite.mano;
   const serveBackup = tot >= 150 && (!prof.ultimoBackup || Date.now() - prof.ultimoBackup > 14 * 86400000);
   return `<main class="home">
+    <div class="tab-testa"><h1>Allenamento libero</h1><small>Tutte le situazioni, votate dal GTO</small></div>
     <button class="chi-sono" data-a="vai" data-s="profilo"><span class="avatar">${prof.avatar}</span><b>${prof.nome}</b><small>Profilo ›</small></button>
     <section class="profilo">
       <div class="livello-tondo"><span>${lv.n}</span></div>
@@ -532,6 +563,7 @@ function scegli(id) {
   r.scelta = id;
   S.risposta = r;
   if (S.ripasso && (r.esito === 'perfetto' || r.esito === 'corretto')) P.togliErrore(S.indiceRipasso);
+  contaPerPubblicita(r);
   feedback(r);
   disegna();
   mostraRisposta();
@@ -554,6 +586,7 @@ function accodaPopup(r) {
   const coda = [];
   if (r.cambioFascia && nuovoCambioFascia(r)) coda.push({ tipo: 'promo', fasciaPrima: r.fasciaPrima, fasciaDopo: r.fasciaDopo, direzione: r.cambioFascia, piazzamento: r.piazzamento });
   if (r.sessione) coda.push({ tipo: 'sessione', riepilogo: r.sessione });
+  if (r.pubblicita) coda.push({ tipo: 'pubblicita', scopo: 'allenamento' });
   if (r.sblocchi?.length) coda.push({ tipo: 'sblocco', elenco: r.sblocchi });
   if (r.missioni?.length) coda.push({ tipo: 'missioni', elenco: r.missioni });
   const voci = [];
@@ -572,6 +605,15 @@ function accodaPopup(r) {
   if (!S.popup) S.popup = S.coda.shift();
 }
 
+// Allenamento libero con l'anteprima della monetizzazione accesa: ogni tot decisioni una
+// "pubblicità" di prova (finta, 10 s). Spenta: non fa niente.
+function contaPerPubblicita(r) {
+  const d = P.stato();
+  if (!E.monetizzazioneAttiva(d)) return;
+  r.pubblicita = E.contaAllenamento(d);
+  P.salva();
+}
+
 // Vicino al confine di una fascia l'ELO può salire e scendere più volte di fila: ogni salita o
 // discesa verso una certa fascia si festeggia (o si segnala) una volta sola per apertura dell'app.
 const cambiFasciaVisti = new Set();
@@ -583,7 +625,30 @@ function nuovoCambioFascia(r) {
 }
 
 function prossimoPopup() {
+  if (S.popup?.intervallo) clearInterval(S.popup.intervallo);
   S.popup = S.coda.shift() || null;
+}
+
+// Pubblicità di prova: conto alla rovescia di PUBBLICITA_SECONDI; ogni secondo si ridisegna solo
+// il suo riquadro (il resto della pagina resta com'è).
+function avviaPubblicita(p) {
+  if (p.intervallo) return;
+  if (p.secondi == null) p.secondi = E.PUBBLICITA_SECONDI;
+  if (p.secondi <= 0) return;
+  p.intervallo = setInterval(() => {
+    if (S.popup !== p) { clearInterval(p.intervallo); return; }
+    p.secondi = Math.max(0, p.secondi - 1);
+    if (p.secondi === 0) clearInterval(p.intervallo);
+    const el = app.querySelector('.pc-pubblicita');
+    if (el) el.outerHTML = pubblicitaHtml(p);
+  }, 1000);
+}
+
+function pubblicitaHtml(p) {
+  const html = UP.pubblicitaProva(p.secondi ?? E.PUBBLICITA_SECONDI, { totale: E.PUBBLICITA_SECONDI, premio: E.ENERGIA.premioPubblicita });
+  if (p.scopo !== 'allenamento') return html;
+  // nell'allenamento non si vincono fiche: il bottone finale dice solo "continua"
+  return html.replace(/Prendi \+\d+ fiche/, 'Continua ad allenarti');
 }
 
 // le missioni completate sono un avviso leggero: sparisce da solo dopo un po'
@@ -601,6 +666,8 @@ function popupHtml() {
   if (p.tipo === 'promo') return schermataPromozione(p);
   if (p.tipo === 'sessione') return riepilogoSessione(p.riepilogo);
   if (p.tipo === 'sblocco') return avvisoSblocco(p.elenco);
+  if (p.tipo === 'energia') return UP.popupEnergiaFinita({ ...E.energia(P.stato()), costoLezione: E.ENERGIA.costoLezione, premioPubblicita: E.ENERGIA.premioPubblicita });
+  if (p.tipo === 'pubblicita') return pubblicitaHtml(p);
   if (p.tipo === 'missioni') {
     return `<div class="velo velo-leggero" data-a="chiudi-popup"><div class="popup toast-missioni" data-a="chiudi-popup">
       <h3>${p.elenco.length > 1 ? 'Missioni completate!' : 'Missione completata!'}</h3>
@@ -785,6 +852,7 @@ function scegliMano2(id) {
   S.sceltaMano = id;
   const et = (k) => p.azioni.find((a) => a.id === k)?.etichetta || k;
   S.decisioniMano.push({ fase: p.fase, scelta: id, etichettaScelta: et(id), migliore: r.migliore, etichettaMigliore: et(r.migliore), freqScelta: r.fScelta, freqMigliore: r.fMax, freqGTO: { ...p.freqGTO } });
+  contaPerPubblicita(r);
   feedback(r);
   disegna();
   mostraRisposta();
@@ -919,6 +987,12 @@ function impostazioni() {
   <main class="scegli">
     <label class="interr"><input type="checkbox" data-a="imp" data-k="suoni" ${P.impostazione('suoni') ? 'checked' : ''}> Suoni</label>
     <label class="interr"><input type="checkbox" data-a="imp" data-k="vibrazione" ${P.impostazione('vibrazione') ? 'checked' : ''}> Vibrazione sugli errori</label>
+    <h3>Anteprima</h3>
+    <label class="interr"><input type="checkbox" data-a="monetizzazione" ${P.stato().percorso?.monetizzazione ? 'checked' : ''}> Prova energia e pubblicità (anteprima)</label>
+    <p class="aiuto">Per vedere come funzionerà l'app in futuro: ogni lezione del Percorso costa ${E.ENERGIA.costoLezione} fiche (massimo ${E.ENERGIA.max}, +1 ogni ${E.ENERGIA.ricaricaMinuti} minuti) e nell'allenamento libero ogni ${E.ALLENAMENTO_PUBBLICITA_OGNI} decisioni parte una pubblicità di prova. Sono finte: nessuna pubblicità vera, nessun pagamento, nessun dato inviato. Spento, è tutto gratis e infinito.</p>
+    <button class="sottile" data-a="vai" data-s="premium">👑 Com'è il Premium</button>
+    <h3>Percorso</h3>
+    <button class="sottile" data-a="rifai-esperienza">Rispondi di nuovo sulla tua esperienza (e rifai il test)</button>
     <h3>Come funziona il punteggio</h3>
     <p class="aiuto"><b>Perfetto</b>: hai scelto l'azione che il GTO fa più spesso. <b>Corretto</b>: un'azione che il GTO fa spesso (mix). <b>Impreciso</b>: la fa raramente. <b>Errore</b>: quasi mai.<br>
     L'<b>ELO</b> parte da 1000 per ogni modalità: sale se indovini gli spot difficili (mani al bordo del range, spot dove sbagliare è facile, turn e river) e scende se sbagli quelli facili. Le mani miste perdonano: un'azione giocata spesso dal GTO conta come corretta, anche se non è la sua preferita. Ogni risposta mostra anche quanti <b>bb</b> hai lasciato rispetto alla scelta migliore (esatti quando risponde il solver, stimati con ≈ negli altri casi).<br>
@@ -932,7 +1006,354 @@ function impostazioni() {
   </main>`;
 }
 
+// ------------------------------------------------------------------ Percorso (corso alla Duolingo)
+// Motore in src/percorso/, schermate in src/ui/percorso.js (docs/percorso-contratto.md).
+function mappaSchermata() {
+  const d = P.stato();
+  const p = d.percorso;
+  return UP.mappaPercorso(M.nodiMappa(d), M.elencoUnita(), {
+    energia: E.monetizzazioneAttiva(d) ? E.energia(d) : null,
+    serie: M.serieAttiva(d),
+    adesivi: p.adesivi.length,
+    titolo: 'Percorso',
+  });
+}
+
+function albumSchermata() {
+  const come = comeSiVincono(M.elencoUnita());
+  return UP.albumAdesivi(ADESIVI.map((a) => ({ ...a, come: come[a.id] })), P.stato().percorso.adesivi);
+}
+
+function premiumSchermata() {
+  return UP.paginaPremium();
+}
+
+function benvenutoPercorsoSchermata() {
+  return UP.benvenutoPercorso(S.espScelta);
+}
+
+function testSchermata() {
+  const t = S.test;
+  if (!t?.es) return UP.benvenutoPercorso(S.espScelta);
+  return UP.esercizioHtml(t.es, { i: t.i, n: t.T.n, test: true, risposta: t.risposta, esito: t.esitoUi, selezione: t.selezione, personaggio: 're' });
+}
+
+function risultatoTestSchermata() {
+  return UP.risultatoTest(S.esitoTest, M.elencoUnita());
+}
+
+function lezioneSchermata() {
+  const z = S.lez;
+  if (!z) return mappaSchermata();
+  if (z.scheda < z.L.schede.length) return UP.schedaTeoria(z.L.schede[z.scheda], z.scheda, z.L.schede.length);
+  // indice per la barra in alto: le diverse azzeccate prima di questo esercizio
+  // (dopo un errore la barra non avanza)
+  const i = z.esito && !z.esito.giusta ? Math.max(0, z.i - 1) : z.i;
+  return UP.esercizioHtml(z.es, {
+    i, n: z.sess.n, risposta: z.risposta, esito: z.esitoUi, selezione: z.selezione,
+    serie: z.serie, personaggio: z.L.personaggio,
+  });
+}
+
+function fineLezioneSchermata() {
+  return UP.fineLezione(S.fine);
+}
+
+// Risposta dai data-v dei bottoni al formato che vuole il motore
+function rispostaPerMotore(es, v) {
+  switch (es.tipo) {
+    case 'vero-falso': return v === 'vero';
+    case 'ordina': return String(v).split(',').filter((x) => x !== '').map(Number);
+    case 'numero': return Number(String(v).replace(',', '.'));
+    case 'vincitore': return v === 'pareggio' ? PAREGGIO : /^\d+$/.test(v) ? Number(v) : v;
+    case 'scelta':
+    case 'combinazione': return /^\d+$/.test(v) ? Number(v) : v;
+    default: return v; // decisione: id dell'azione
+  }
+}
+
+// La correzione del motore come la legge l'interfaccia (pareggio e combinazioni dei vincitori)
+function esitoPerUi(es, c) {
+  if (es.tipo !== 'vincitore') return c;
+  const d = c.dettagli || {};
+  return {
+    ...c,
+    giustaRisposta: d.pareggio ? 'pareggio' : c.giustaRisposta,
+    dettagli: { ...d, combinazioni: d.descrizioni },
+  };
+}
+
+function suonoEsito(giusta) {
+  if (giusta) suono('giusto');
+  else { suono('sbagliato'); vibra(60); }
+}
+
+// Prima della lezione: energia (solo con l'anteprima accesa), poi le schede di teoria
+function apriLezione(id) {
+  const d = P.stato();
+  if (!E.puoGiocare(d)) {
+    S.popup = { tipo: 'energia' };
+    return disegna();
+  }
+  let L;
+  try {
+    L = M.iniziaLezione(d, id, Math.random);
+  } catch (e) {
+    return avviso('Lezione non disponibile', e.message || 'Riprova più tardi.');
+  }
+  E.consuma(d);
+  P.salva();
+  S.popup = null;
+  S.coda = [];
+  S.lez = { L, scheda: 0, sess: null, es: null, i: 0, risposta: null, esito: null, esitoUi: null, selezione: null, serie: 0 };
+  if (!L.schede.length) {
+    iniziaEsercizi();
+    if (!S.lez) return vai('pc-fine'); // lezione senza esercizi: subito la fine
+  }
+  vai('pc-lezione');
+}
+
+function iniziaEsercizi() {
+  const z = S.lez;
+  z.scheda = z.L.schede.length;
+  z.sess = M.sessioneLezione(z.L);
+  prossimoEsercizio();
+}
+
+function prossimoEsercizio() {
+  const z = S.lez;
+  Object.assign(z, { risposta: null, esito: null, esitoUi: null, selezione: null });
+  if (z.sess.finita) return chiudiLezioneOra();
+  z.es = M.esercizioCorrente(z.sess);
+  z.i = z.sess.giuste.filter(Boolean).length;
+  z.selezione = z.es.tipo === 'ordina' ? [] : z.es.tipo === 'numero' ? '' : null;
+}
+
+function chiudiLezioneOra() {
+  const z = S.lez;
+  const d = P.stato();
+  const esito = M.chiudiLezione(d, z.L.id, z.sess);
+  const reg = P.registraLezione(esito);
+  const giuste = z.sess.esiti.filter((e) => e.giusta).length;
+  S.fine = {
+    ...esito,
+    titolo: z.L.titolo,
+    giuste,
+    totale: z.sess.esiti.length,
+    unitaFinita: esito.unitaFinita ? { titolo: z.L.titoloUnita } : false,
+  };
+  S.lez = null;
+  S.schermata = 'pc-fine';
+  suono('livello');
+  accodaPopup(reg);
+}
+
+function rispondiLezione(v) {
+  const z = S.lez;
+  if (!z?.es || z.esito) return;
+  const r = rispostaPerMotore(z.es, v);
+  const c = M.rispondi(z.sess, r);
+  z.risposta = z.es.tipo === 'ordina' ? z.selezione : v;
+  z.esito = c;
+  z.esitoUi = esitoPerUi(z.es, c);
+  z.serie = c.giusta ? z.serie + 1 : 0;
+  suonoEsito(c.giusta);
+  disegna();
+}
+
+function rispondiTestOra(v) {
+  const t = S.test;
+  if (!t?.es || t.esito) return;
+  const c = M.rispondiTest(t.T, rispostaPerMotore(t.es, v));
+  t.risposta = t.es.tipo === 'ordina' ? t.selezione : v;
+  t.esito = c;
+  t.esitoUi = esitoPerUi(t.es, c);
+  suonoEsito(c.giusta);
+  disegna();
+}
+
+function prossimaDomandaTest() {
+  const t = S.test;
+  if (t.T.finito) {
+    const d = P.stato();
+    S.esitoTest = M.esitoTest(t.T);
+    M.applicaTest(d, S.esitoTest);
+    P.salva();
+    S.test = null;
+    return vai('pc-risultato');
+  }
+  Object.assign(t, { es: t.T.corrente, i: t.T.esiti.length, risposta: null, esito: null, esitoUi: null });
+  t.selezione = t.es.tipo === 'ordina' ? [] : t.es.tipo === 'numero' ? '' : null;
+  disegna();
+  window.scrollTo(0, 0);
+}
+
+// stato dell'esercizio in vista (lezione o test) per tastierino e "ordina"
+function inCorso() {
+  if (S.schermata === 'pc-test') return S.test;
+  if (S.schermata === 'pc-lezione') return S.lez;
+  return null;
+}
+
+function centraMappa() {
+  const n = app.querySelector('.pc-nodo-box.corrente');
+  if (n) n.scrollIntoView({ block: 'center' });
+}
+
+// Azioni delle schermate del Percorso: true se l'azione era sua
+function azionePercorso(a, el) {
+  const v = el.dataset.v;
+  const d = P.stato();
+  switch (a) {
+    case 'tab': {
+      S.ripasso = false; S.casuale = false; S.gruppo = null;
+      vai(v);
+      if (v === 'mappa') centraMappa();
+      return true;
+    }
+    case 'mappa':
+    case 'torna-mappa':
+      S.fine = null;
+      vai('mappa');
+      centraMappa();
+      return true;
+    case 'album': vai('album'); return true;
+    case 'apri-lezione': apriLezione(v); return true;
+    case 'avanti-scheda': {
+      const z = S.lez;
+      if (!z) return true;
+      z.scheda++;
+      if (z.scheda >= z.L.schede.length) iniziaEsercizi();
+      disegna();
+      window.scrollTo(0, 0);
+      return true;
+    }
+    case 'rispondi':
+      if (S.schermata === 'pc-test') rispondiTestOra(v); else rispondiLezione(v);
+      return true;
+    case 'continua':
+      if (S.schermata === 'pc-test') return prossimaDomandaTest(), true;
+      if (!S.lez) return true;
+      prossimoEsercizio();
+      disegna();
+      window.scrollTo(0, 0);
+      return true;
+    case 'ordina-tocca': {
+      const z = inCorso();
+      if (!z || z.esito) return true;
+      const k = Number(v);
+      if (!z.selezione.includes(k)) z.selezione.push(k);
+      disegna();
+      return true;
+    }
+    case 'ordina-annulla': {
+      const z = inCorso();
+      if (z && !z.esito) { z.selezione.pop(); disegna(); }
+      return true;
+    }
+    case 'numero-cifra': {
+      const z = inCorso();
+      if (!z || z.esito) return true;
+      const s = String(z.selezione ?? '');
+      if (v === ',' && (s.includes(',') || !s)) return true;
+      if (s.length >= 6) return true;
+      z.selezione = s === '0' && v !== ',' ? v : s + v;
+      disegna();
+      return true;
+    }
+    case 'numero-cancella': {
+      const z = inCorso();
+      if (z && !z.esito) { z.selezione = String(z.selezione ?? '').slice(0, -1); disegna(); }
+      return true;
+    }
+    case 'esci-lezione': {
+      if (S.schermata === 'pc-test') {
+        if (!confirm('Vuoi lasciare il test? Puoi rifarlo da capo o partire dall\'inizio del percorso.')) return true;
+        S.test = null;
+        vai('pc-benvenuto');
+        return true;
+      }
+      const z = S.lez;
+      const aMeta = z && (z.scheda > 0 || z.sess?.esiti.length);
+      if (aMeta && !confirm('Vuoi uscire dalla lezione? Quello che hai fatto finora non viene salvato.')) return true;
+      S.lez = null;
+      vai('mappa');
+      centraMappa();
+      return true;
+    }
+    case 'esperienza': S.espScelta = v; disegna(); return true;
+    case 'cambia-esperienza': S.espScelta = null; disegna(); return true;
+    case 'inizia-test': {
+      const T = M.testIniziale(S.espScelta, Math.random);
+      if (T.finito) { M.impostaEsperienza(d, S.espScelta || 'mai'); P.salva(); vai('mappa'); return true; }
+      S.test = { T, es: null };
+      prossimaDomandaTest();
+      S.schermata = 'pc-test';
+      disegna();
+      return true;
+    }
+    case 'salta-test':
+      M.impostaEsperienza(d, S.espScelta || 'mai');
+      P.salva();
+      vai('mappa');
+      return true;
+    case 'inizia-percorso':
+      S.esitoTest = null;
+      vai('mappa');
+      centraMappa();
+      return true;
+    case 'energia': {
+      const e = E.energia(d);
+      if (e.infinita) {
+        mostraAvviso('Fiche infinite', '<p>Adesso le lezioni sono gratis e senza limiti. Per vedere come funzionerà l\'energia, accendi l\'anteprima in Impostazioni.</p>');
+      } else if (e.valore < E.ENERGIA.costoLezione) {
+        S.popup = { tipo: 'energia' };
+      } else {
+        mostraAvviso(`${e.valore} fiche su ${e.max}`, `<p>Ogni lezione costa ${E.ENERGIA.costoLezione} fiche. ${e.valore < e.max ? `La prossima arriva tra <b>${UP.durata(e.prossimaTra)}</b>.` : 'Sei al massimo.'}</p><p class="aiuto">Anteprima: in futuro con il Premium le fiche saranno infinite.</p>`);
+      }
+      disegna();
+      return true;
+    }
+    case 'guarda-pubblicita':
+      if (S.popup?.intervallo) clearInterval(S.popup.intervallo);
+      S.popup = { tipo: 'pubblicita', scopo: 'energia' };
+      disegna();
+      return true;
+    case 'fine-pubblicita': {
+      const p = S.popup;
+      if (p?.tipo === 'pubblicita' && p.scopo === 'energia') {
+        E.ricaricaConPubblicita(d);
+        P.salva();
+      }
+      prossimoPopup();
+      disegna();
+      return true;
+    }
+    case 'vai-premium':
+      prossimoPopup();
+      S.coda = [];
+      vai('premium');
+      return true;
+    case 'rifai-esperienza':
+      d.percorso.esperienza = null;
+      P.salva();
+      S.espScelta = null;
+      vai('mappa');
+      return true;
+    default:
+      return false;
+  }
+}
+
 const SCHERMATE = {
+  mappa: mappaSchermata,
+  album: albumSchermata,
+  premium: premiumSchermata,
+  'pc-benvenuto': benvenutoPercorsoSchermata,
+  'pc-test': testSchermata,
+  'pc-risultato': risultatoTestSchermata,
+  'pc-lezione': lezioneSchermata,
+  'pc-fine': fineLezioneSchermata,
   home,
   'scegli-preflop': scegliPreflop,
   'scegli-postflop': scegliPostflop,
@@ -973,13 +1394,17 @@ function profiloSchermata() {
   const prof = P.profiloAttivo();
   const elenco = P.elencoProfili();
   const fmtData = (t) => (t ? new Date(t).toLocaleDateString('it-IT') : 'mai');
-  return `${barraSu('Profilo')}
+  return `${barraSu('Profilo', '', { indietro: null })}
   <main class="scegli">
     <div class="profilo-grande"><span class="avatar">${S.avatarScelto || prof.avatar}</span>
       <input class="campo" id="nome-profilo" maxlength="24" value="${S.nomeBozza ?? prof.nome}"></div>
     ${avatarScelta(S.avatarScelto || prof.avatar)}
     <button class="grande" data-a="salva-profilo">Salva nome e avatar</button>
     <button class="riquadro largo" data-a="vai" data-s="personalizza">🎨 Personalizza: tavolo, dorso, cornice</button>
+    <div class="due">
+      <button class="riquadro" data-a="vai" data-s="impostazioni">⚙️ Impostazioni</button>
+      <button class="riquadro" data-a="vai" data-s="statistiche">📊 Statistiche</button>
+    </div>
 
     <h3>Backup dei progressi</h3>
     <p class="aiuto">I progressi si salvano da soli su questo dispositivo. Per non perderli (cambio telefono, pulizia del browser) o per portarli dal PC al telefono, salva un file di backup e caricalo dall'altra parte. Ultimo backup: <b>${fmtData(prof.ultimoBackup)}</b>.</p>
@@ -1037,7 +1462,7 @@ function importa() {
       const sostituisci = esiste && confirm(`Esiste già un profilo "${nome}" qui. Vuoi sostituirlo con il backup? (Annulla = tienili tutti e due)`);
       const prof = P.importaProfilo(testo, { sostituisci });
       S.avatarScelto = null;
-      vai('home');
+      vai('mappa');
       avviso('Backup caricato', `Bentornato, <b>${prof.nome}</b>: livello ${P.livello().n}, ELO ${P.eloMedio()}.`);
     } catch (e) {
       avviso('Non riesco a caricarlo', e.message || 'File non valido.');
@@ -1117,7 +1542,9 @@ app.addEventListener('click', (e) => {
     return disegna();
   }
   if (a === 'allena-gruppo') return allenaGruppo(el.dataset.v);
+  if (azionePercorso(a, el)) return;
   if (a === 'home') return vai('home', { ripasso: false, casuale: false, gruppo: null });
+  if (a === 'indietro') return vai(S.tabPrima || 'home', { ripasso: false, casuale: false, gruppo: null });
   if (a === 'vai') return vai(el.dataset.s);
   if (a === 'filtro') {
     const [g, k] = el.dataset.g.split('.');
@@ -1155,17 +1582,17 @@ app.addEventListener('click', (e) => {
     P.modificaProfilo({ nome, avatar: S.avatarScelto });
     S.avatarScelto = null;
     S.nomeBozza = undefined;
-    if (eraNuovo) return vai('home');
+    if (eraNuovo) return vai('mappa');
     return avviso('Fatto', 'Profilo aggiornato.');
   }
   if (a === 'esporta') return esporta();
   if (a === 'importa') return importa();
-  if (a === 'usa-profilo') { P.cambiaProfilo(el.dataset.id); S.avatarScelto = null; return vai('home'); }
+  if (a === 'usa-profilo') { P.cambiaProfilo(el.dataset.id); S.avatarScelto = null; return vai('mappa'); }
   if (a === 'nuovo-profilo') {
     const nome = prompt('Nome del nuovo profilo?');
     if (nome == null) return;
     P.creaProfilo(nome.trim() || 'Giocatore', P.AVATAR[Math.floor(Math.random() * P.AVATAR.length)]);
-    return vai('home');
+    return vai('mappa');
   }
   if (a === 'elimina-profilo') {
     const p = P.elencoProfili().find((x) => x.id === el.dataset.id);
@@ -1176,13 +1603,18 @@ app.addEventListener('click', (e) => {
     return;
   }
   if (a === 'azzera') {
-    if (confirm(`Vuoi davvero cancellare XP, ELO e statistiche del profilo "${P.profiloAttivo().nome}"?`)) { P.azzera(); vai('home'); }
+    if (confirm(`Vuoi davvero cancellare XP, ELO e statistiche del profilo "${P.profiloAttivo().nome}"?`)) { P.azzera(); S.espScelta = null; vai('mappa'); }
   }
 });
 
 app.addEventListener('change', (e) => {
   const el = e.target.closest('[data-a="imp"]');
   if (el) P.impostazione(el.dataset.k, el.checked);
+  const m = e.target.closest('[data-a="monetizzazione"]');
+  if (m) {
+    E.impostaMonetizzazione(P.stato(), m.checked);
+    P.salva();
+  }
 });
 
 registraPWA();

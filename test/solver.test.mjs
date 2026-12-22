@@ -317,5 +317,35 @@ sezione('Coerenza bottoni ↔ solver (turn e river)');
   verifica(controRilancio > 0, 'provati anche nodi di fronte a un rilancio');
 }
 
+// La radice dell'albero va coi range di INIZIO strada: il percorso (azioniStrada) restringe già
+// dentro il solver. Con i range ristretti dalle azioni della strada (rangeHero/rangeVillain) la
+// puntata dell'avversario contava due volte e l'eroe foldava troppo.
+sezione('Radice del solver: range di inizio strada');
+{
+  const { parametri } = await import('../src/allenamento/solver.js');
+  const { generaSpotPostflop } = await import('../src/postflop/spot.js');
+  let a = 0xbada55;
+  const rng = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let conPuntata = 0, giusti = 0, ristretti = 0, primi = 0, primiUguali = 0;
+  for (let i = 0; i < 40; i++) {
+    const sit = generaSpotPostflop(rng, { strada: i % 2 ? 'river' : 'turn' }).sit;
+    const par = parametri(sit);
+    const [rO, rI] = sit.inPosizione ? [sit.rangeVillainInizio, sit.rangeHeroInizio] : [sit.rangeHeroInizio, sit.rangeVillainInizio];
+    if (!sit.azioniStrada.length) { primi++; if (sit.rangeHeroInizio === sit.rangeHero && sit.rangeVillainInizio === sit.rangeVillain) primiUguali++; }
+    if (!(sit.daPagare > 0)) continue;
+    conPuntata++;
+    if (par.rangeOOP === rO && par.rangeIP === rI) giusti++;
+    if (sit.rangeVillain !== sit.rangeVillainInizio) ristretti++;
+  }
+  verifica(conPuntata >= 5 && giusti === conPuntata, `parametri() usa i range di inizio strada (${giusti}/${conPuntata} spot di fronte a una puntata)`);
+  verifica(ristretti > 0, `di fronte a una puntata il range dell'avversario per le regole è già ristretto (${ristretti}/${conPuntata})`);
+  verifica(primi === 0 || primiUguali === primi, `alla prima azione della strada i range di inizio sono quelli di ora (${primiUguali}/${primi})`);
+  // senza i campi nuovi (vecchi stati salvati) si usano rangeHero/rangeVillain
+  const sitVecchia = { mie: ['As', 'Kd'], board: ['2c', '7d', '9h', 'Js', '3c'], strada: 'river', pot: 10, stack: 90, daPagare: 0, puntataVillain: 0,
+    inPosizione: true, rangeHero: { AKo: 1 }, rangeVillain: { QQ: 1 }, tipoPiatto: 'singolo' };
+  const pv = parametri(sitVecchia);
+  verifica(pv.rangeIP === sitVecchia.rangeHero && pv.rangeOOP === sitVecchia.rangeVillain, 'senza range di inizio strada: quelli di ora');
+}
+
 console.log(`\n${ok} verifiche passate, ${ko} fallite`);
 if (ko) process.exit(1);

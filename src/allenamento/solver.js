@@ -19,6 +19,8 @@
 // Il percorso nell'albero si legge da sit.azioniStrada (le azioni della strada, come le scrivono
 // generatori e simulazione) e il piatto e lo stack da sit.potInizio e sit.stackInizio. Senza quei
 // campi vale il vecchio caso semplice (nessuna puntata dell'eroe sulla strada).
+// I range della radice sono quelli di inizio strada (sit.rangeHeroInizio / rangeVillainInizio,
+// scritti da generatori e simulazione); senza, si usano rangeHero / rangeVillain.
 
 import { misurePuntata, RILANCIO, MAX_RILANCI, SPR_ALLIN, idMisura } from '../postflop/misure.js';
 import { texture } from '../postflop/texture.js';
@@ -95,10 +97,15 @@ export function parametri(sit) {
   const storia = conStoria(sit);
   const pot = storia ? sit.potInizio : sit.pot;
   const stack = storia ? sit.stackInizio : sit.stack;
+  // la radice dell'albero va coi range di INIZIO strada: il percorso (azioniStrada) li restringe
+  // già dentro il solver; rangeHero/rangeVillain sono ristretti anche dalle azioni di questa strada
+  // e usarli qui conterebbe due volte la puntata dell'avversario (e il check dell'eroe)
+  const rH = sit.rangeHeroInizio || sit.rangeHero;
+  const rV = sit.rangeVillainInizio || sit.rangeVillain;
   const comuni = {
     board: sit.board,
-    rangeOOP: sit.inPosizione ? sit.rangeVillain : sit.rangeHero,
-    rangeIP: sit.inPosizione ? sit.rangeHero : sit.rangeVillain,
+    rangeOOP: sit.inPosizione ? rV : rH,
+    rangeIP: sit.inPosizione ? rH : rV,
     pot,
     stack,
     assicura: sit.inPosizione ? { ip: [mie] } : { oop: [mie] },

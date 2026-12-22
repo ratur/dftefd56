@@ -328,5 +328,110 @@ console.log('8) Piatti a tre nuovi: river, 3bet (squeeze chiamato), stack, rilan
   controlla(allin > 0, 'con 40bb in un 3bet a tre si vede l\'all-in (' + allin + '/20)');
 }
 
+// ---------------------------------------------------------------------------
+console.log('9) River a tre: bluff-raise rari e difesa condivisa contro i rilanci');
+{
+  // linea: flop BB check, CO punta 33%, BTN e BB chiamano; turn check, check, check; river
+  const sitR = (heroPos, board, piatto, g, chiPunta = null, rilanci = null) => sitMultiway({
+    heroPos, board, piatto, aggressore: 'CO', chiPunta, rilanci,
+    giocatori: ['BB', 'CO', 'BTN'].map((p) => ({ pos: p, range: g[p].r, stack: g[p].s - (g[p].p || 0), puntata: g[p].p || 0, giaAgito: !!g[p].a })),
+  });
+  const G = (r, s, extra = {}) => {
+    const g = {};
+    for (const p of ['BB', 'CO', 'BTN']) g[p] = { r: r[p], s, ...(extra[p] || {}) };
+    return g;
+  };
+  const rangesRiver = (board) => {
+    const b3 = board.slice(0, 3), b4 = board.slice(0, 4), cb = 2.64;
+    const r = { BB: BBc, CO, BTN: BTNc };
+    r.BB = restringiRangeMultiway(r.BB, b3, sitR('BB', b3, POT, G(r, STACK)), 'check');
+    r.CO = restringiRangeMultiway(r.CO, b3, sitR('CO', b3, POT, G(r, STACK, { BB: { a: 1 } })), 'bet33');
+    r.BTN = restringiRangeMultiway(r.BTN, b3, sitR('BTN', b3, POT + cb, G(r, STACK, { BB: { a: 1 }, CO: { a: 1, p: cb } }), 'CO'), 'call');
+    r.BB = restringiRangeMultiway(r.BB, b3, sitR('BB', b3, POT + 2 * cb, G(r, STACK, { BB: { a: 1 }, CO: { a: 1, p: cb }, BTN: { a: 1, p: cb } }), 'CO'), 'call');
+    const P = POT + 3 * cb, S = STACK - cb;
+    r.BB = restringiRangeMultiway(r.BB, b4, sitR('BB', b4, P, G(r, S)), 'check');
+    r.CO = restringiRangeMultiway(r.CO, b4, sitR('CO', b4, P, G(r, S, { BB: { a: 1 } })), 'check');
+    r.BTN = restringiRangeMultiway(r.BTN, b4, sitR('BTN', b4, P, G(r, S, { BB: { a: 1 }, CO: { a: 1 } })), 'check');
+    return { r, P, S };
+  };
+  // media sul range + controlli combo per combo (nuts mai fold, aria mai call)
+  const errori = { nutsFold: 0, ariaCall: 0 };
+  const studia = (range, board, fn) => {
+    const tex = texture(board);
+    let w = 0, fold = 0, rilancio = 0, bluff = 0;
+    for (const m in range) {
+      for (const c of comboDi(m, board)) {
+        const h = analizzaMano(c, board, tex);
+        const f = fn(c).freq;
+        const ril = (f.raise || 0) + (f.allin || 0);
+        if (h.v >= 0.97 && f.fold > 1e-9) errori.nutsFold++;
+        if (h.v < 0.2 && f.call > 1e-9) errori.ariaCall++;
+        w += range[m]; fold += range[m] * f.fold; rilancio += range[m] * ril;
+        if (h.v < 0.3) bluff += range[m] * ril;
+      }
+    }
+    return { difesa: 1 - fold / w, rilancio: rilancio / w, bluff: rilancio > 0 ? bluff / rilancio : 0 };
+  };
+  const BR = {
+    'K72-5-9': ['Kh', '7d', '2c', '5s', '9h'],
+    'AK2-8-3 tre picche': ['As', 'Ks', '2c', '8s', '3d'],
+    'T98-6-2': ['Th', '9h', '8c', '6d', '2s'],
+    'KJ4-7-3 tre quadri': ['Kd', 'Jd', '4c', '7d', '3s'],
+    '962-Q-A': ['9c', '6d', '2h', 'Qs', 'Ac'],
+    '765-K-K': ['7c', '6h', '5d', 'Kc', 'Ks'],
+  };
+  const V = { veloce: true };
+  const acc = { rA: 0, bA: 0, bD: 0, dC: 0, dE: 0, coll: 0 };
+  let maxBluff = 0, n = 0, mdf = 0;
+  for (const [nome, board] of Object.entries(BR)) {
+    const { r, P, S } = rangesRiver(board);
+    const b = Math.round(0.75 * P * 10) / 10, R = 3 * b;
+    const rBB = r.BB;
+    r.BB = restringiRangeMultiway(r.BB, board, sitR('BB', board, P, G(r, S)), 'check');
+    // A) BTN contro la puntata del CO, il BB ha fatto check: bluff-raise ammessi (rari)
+    const gA = G(r, S, { BB: { a: 1 }, CO: { a: 1, p: b } });
+    const A = studia(r.BTN, board, (c) => strategiaMultiway({ ...sitR('BTN', board, P + b, gA, 'CO'), mie: c }, V));
+    // D) CO contro la puntata del BB col BTN che deve ancora parlare: bluff quasi nulli
+    const gD = G({ ...r, BB: rBB }, S, { BB: { a: 1, p: b } });
+    const D = studia(r.CO, board, (c) => strategiaMultiway({ ...sitR('CO', board, P + b, gD, 'BB'), mie: c }, V));
+    // C) il CO (range che punta 75%) contro il check-raise del BB, col BTN (ha chiamato) dietro
+    const rCb = restringiRangeMultiway(r.CO, board, sitR('CO', board, P, G(r, S, { BB: { a: 1 } })), 'bet75');
+    const rTc = restringiRangeMultiway(r.BTN, board, { ...sitR('BTN', board, P + b, gA, 'CO') }, 'call');
+    const gC = G({ ...r, CO: rCb, BTN: rTc }, S, { BB: { a: 1, p: R }, CO: { a: 1, p: b }, BTN: { a: 1, p: b } });
+    const C = studia(rCb, board, (c) => strategiaMultiway({ ...sitR('CO', board, P + 2 * b + R, gC, 'BB', 1), mie: c }, V));
+    // E) il BTN contro lo stesso rilancio dopo il call del CO
+    const gE = G({ ...r, CO: rCb, BTN: rTc }, S, { BB: { a: 1, p: R }, CO: { a: 1, p: R }, BTN: { a: 1, p: b } });
+    const E = studia(rTc, board, (c) => strategiaMultiway({ ...sitR('BTN', board, P + 2 * R + b, gE, 'BB', 1), mie: c }, V));
+    const coll = 1 - (1 - C.difesa) * (1 - E.difesa);
+    mdf = 1 - R / (R + P + 2 * b);
+    console.log('   ' + nome.padEnd(19) + ' rilanci ' + f2(A.rilancio) + ' (bluff ' + f2(A.bluff) + ', con chi deve parlare ' + f2(D.bluff) +
+      ') | contro il check-raise: CO difende ' + f2(C.difesa) + ', BTN dopo il call ' + f2(E.difesa) + ', insieme ' + f2(coll));
+    acc.rA += A.rilancio; acc.bA += A.bluff; acc.bD += D.bluff; acc.dC += C.difesa; acc.dE += E.difesa; acc.coll += coll;
+    maxBluff = Math.max(maxBluff, A.bluff);
+    n++;
+  }
+  for (const k in acc) acc[k] /= n;
+  console.log('   medie: rilanci ' + f2(acc.rA) + ', bluff nei rilanci ' + f2(acc.bA) + ' (con chi deve parlare ' + f2(acc.bD) + ') | difesa CO ' + f2(acc.dC) +
+    ', BTN dopo il call ' + f2(acc.dE) + ', collettiva ' + f2(acc.coll) + ' (MDF ' + f2(mdf) + ')');
+  controlla(errori.nutsFold === 0, 'al river le nuts non foldano mai (' + errori.nutsFold + ' combo)');
+  controlla(errori.ariaCall === 0, "al river l'aria non chiama mai (" + errori.ariaCall + ' combo)');
+  controlla(acc.rA < 0.08, 'al river i rilanci a tre sono rari (' + f2(acc.rA) + ')');
+  controlla(acc.bA > 0.02 && acc.bA < 0.15 && maxBluff < 0.2, 'bluff nei rilanci al river: pochi ma non zero (media ' + f2(acc.bA) + ', massimo ' + f2(maxBluff) + ')');
+  controlla(acc.bD < acc.bA / 2 && acc.bD < 0.03, 'con un giocatore che deve ancora parlare i bluff-raise quasi spariscono (' + f2(acc.bD) + ')');
+  controlla(acc.dE < acc.dC - 0.1, 'chi ha già chiamato il rilancio davanti rende la difesa più stretta (' + f2(acc.dE) + ' contro ' + f2(acc.dC) + ')');
+  controlla(acc.dC > 0.3 && acc.dC < 0.85, 'chi ha puntato difende una parte credibile contro il rilancio (' + f2(acc.dC) + ')');
+  controlla(acc.coll > mdf - 0.2 && acc.coll < mdf + 0.3, 'difesa collettiva vicina alla MDF (' + f2(acc.coll) + ', MDF ' + f2(mdf) + ')');
+
+  // spiegazione di un bluff-raise: AK2-8-3 con Q♠ (blocca il colore nuts), BTN contro la puntata del CO
+  const board = BR['AK2-8-3 tre picche'];
+  const { r, P, S } = rangesRiver(board);
+  const b = Math.round(0.75 * P * 10) / 10;
+  r.BB = restringiRangeMultiway(r.BB, board, sitR('BB', board, P, G(r, S)), 'check');
+  const st = strategiaMultiway({ ...sitR('BTN', board, P + b, G(r, S, { BB: { a: 1 }, CO: { a: 1, p: b } }), 'CO'), mie: ['Qs', 'Jh'] }, { rng: rngSeme(9) });
+  console.log('   Q♠J♥ su A♠K♠2♣8♠3♦:', JSON.stringify(st.freq), '|', st.spiegazione);
+  controlla(st.freq.call === 0 && (st.freq.raise || 0) + (st.freq.allin || 0) > 0.03 && /bluff/.test(st.spiegazione), 'aria col blocker al colore nuts: niente call, qualche bluff-raise spiegato');
+  controlla(coerenzaSpiegazione(st) === true, 'spiegazione del bluff-raise coerente');
+}
+
 console.log('\n' + passati + ' controlli passati, ' + falliti + ' falliti');
 process.exit(falliti ? 1 : 0);

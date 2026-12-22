@@ -2,7 +2,7 @@
 import { rangeDopo } from '../src/motore/range.js';
 import { comboDi } from '../src/motore/carte.js';
 import {
-  strategiaPostflop, restringiRange, generaSpotPostflop, texture, statisticheRange, azioniOrdinate,
+  strategiaPostflop, restringiRange, generaSpotPostflop, texture, statisticheRange, azioniOrdinate, analizzaMano,
 } from '../src/postflop/strategia.js';
 
 let falliti = 0, passati = 0;
@@ -267,6 +267,35 @@ console.log('8) Misure nuove (50%, overbet), rilanci fino a 2, stack');
   const nut = strategiaPostflop({ ...bbR, mie: ['Kc', 'Kd'] });
   controlla((nut.freq.bet125 || 0) + (nut.freq.bet75 || 0) > 0.5, 'set top al river: punta grande o overbet ' + JSON.stringify(nut.freq));
 
+  // aperture del river coi range (conti esatti): range polarizzato, le medie fanno check, i bluff
+  // vanno sulle puntate grandi insieme al valore
+  for (const [chi, sitA, R] of [['BTN dopo check', bbR, BTN], ['BB per primo', { ...bbR, ruolo: 'difensore', inPosizione: false, rangeHero: BB, rangeVillain: BTN }, BB]]) {
+    const cl = { forte: { w: 0, p: 0, g: 0 }, media: { w: 0, p: 0, g: 0 }, aria: { w: 0, p: 0, g: 0 } };
+    let tot = 0;
+    for (const m in R) for (const c of comboDi(m, bbR.board)) {
+      const st = strategiaPostflop({ ...sitA, mie: c }, { veloce: true });
+      const v = analizzaMano(c, bbR.board).v;
+      const k = v >= 0.6 ? 'forte' : v >= 0.3 ? 'media' : 'aria';
+      cl[k].w += R[m]; cl[k].p += R[m] * (1 - st.freq.check);
+      cl[k].g += R[m] * ((st.freq.bet75 || 0) + (st.freq.bet125 || 0) + (st.freq.allin || 0));
+      tot += R[m];
+    }
+    const pf = (k) => cl[k].p / cl[k].w;
+    const quotaBluffGrandi = cl.aria.g / (cl.aria.g + cl.forte.g + cl.media.g);
+    console.log('   river K7249, ' + chi + ': punta forti ' + f2(pf('forte')) + ', medie ' + f2(pf('media')) + ', aria ' + f2(pf('aria')) + ', bluff nelle puntate grandi ' + f2(quotaBluffGrandi));
+    controlla(pf('forte') > 0.85, chi + ': le mani forti puntano quasi sempre (' + f2(pf('forte')) + ')');
+    controlla(pf('media') < 0.3, chi + ': le mani medie fanno check (' + f2(pf('media')) + ')');
+    controlla(pf('aria') > 0.08 && pf('aria') < 0.5, chi + ': l\'aria bluffa a volte (' + f2(pf('aria')) + ')');
+    controlla(quotaBluffGrandi > 0.15 && quotaBluffGrandi < 0.5, chi + ': le puntate grandi hanno valore e bluff (' + f2(quotaBluffGrandi) + ' di bluff)');
+  }
+  const coppiaBassa = strategiaPostflop({ ...bbR, mie: ['8s', '7s'] });
+  controlla(coppiaBassa.freq.check > 0.9 && /showdown/.test(coppiaBassa.spiegazione), 'coppia bassa al river: check, vince allo showdown: ' + coppiaBassa.spiegazione);
+  const bluffR = strategiaPostflop({ ...bbR, mie: ['6s', '5s'] });
+  controlla(bluffR.freq.check < 0.5 && /bluff/.test(bluffR.spiegazione) && /polarizzato/.test(bluffR.spiegazione), 'bluff al river spiegato come range polarizzato: ' + bluffR.spiegazione);
+  // senza range si usa ancora la regola di prima (niente errori)
+  const senzaRange = strategiaPostflop({ ...bbR, rangeHero: undefined, rangeVillain: undefined, mie: ['6s', '5s'] }, { veloce: true });
+  controlla(Math.abs(somma(senzaRange.freq) - 1) < 1e-6, 'river senza range: frequenze valide');
+
   // di fronte al check-raise: il range che rilancia ancora è molto forte
   const sitBTN = (mie) => ({ mie, board: ['Kh', '7d', '2c'], strada: 'flop', pot: 9.1, stack: 95.7, daPagare: 3.6, puntataVillain: 5.4, ruolo: 'aggressore', inPosizione: true,
     rangeHero: BTN, rangeVillain: BB, tipoPiatto: 'singolo', rilanci: 1, heroPos: 'BTN', villainPos: 'BB', potInizio: 5.5, stackInizio: 97.5,
@@ -321,6 +350,79 @@ console.log('8) Misure nuove (50%, overbet), rilanci fino a 2, stack');
     if (strategiaPostflop(sp.sit, { veloce: true }).azioni.map((a) => a.id).join() !== atteso) fuori++;
   }
   controlla(fuori === 0, 'le azioni della strategia sono quelle di misure.js (' + fuori + ' diverse)');
+}
+
+// ---------------------------------------------------------------------------
+console.log('9) Risposte al turn (tarate col solver turn+river, tools/confronta-turn.mjs)');
+{
+  const turno = (board, mie, quota, extra = {}) => {
+    const pot = 11, p = Math.round(pot * quota * 100) / 100;
+    return strategiaPostflop({ ...bbDifende(board, p, 'turn', pot), stack: 85, mie, rilanci: 0, ...extra }, { veloce: true });
+  };
+  const cont = (st) => 1 - st.freq.fold;
+  const ril = (st) => (st.freq.raise || 0) + (st.freq.allin || 0);
+  // il caso peggiore di prima: asso alto con gutshot e overcard su JTQ chiamava il 91% un 75%
+  const ax = turno(['Jd', 'Th', 'Qh', '3s'], ['Ac', '5d'], 0.75);
+  console.log('   A5 su JTQ3 contro 75%:', JSON.stringify(ax.freq));
+  controlla(ax.freq.fold > 0.6, 'asso alto con gutshot e overcard al turn contro il 75% folda spesso');
+  const aria = turno(['Kh', '7d', '2c', '9s'], ['6d', '5d'], 0.75);
+  controlla(aria.freq.fold > 0.9, 'aria senza progetti al turn contro il 75% folda: ' + JSON.stringify(aria.freq));
+  // set su board secco: si rilancia spesso, mai fold
+  const set = turno(['Kh', '7d', '2c', '9s'], ['7h', '7s'], 0.33);
+  controlla(ril(set) > 0.6 && set.freq.fold < 0.01, 'set al turn contro il 33%: rilancia spesso ' + JSON.stringify(set.freq));
+  // progetto colore: semi-bluff raise contro le puntate piccole, quasi mai fold
+  const fd = turno(['9h', '6h', '2c', 'Kd'], ['Th', '8h'], 0.33);
+  controlla(ril(fd) > 0.3 && fd.freq.fold < 0.1, 'progetto colore al turn contro il 33%: semi-bluff raise ' + JSON.stringify(fd.freq));
+  const fdG = turno(['9h', '6h', '2c', 'Kd'], ['Th', '8h'], 0.75);
+  controlla(fdG.freq.fold < 0.2 && ril(fdG) < ril(fd), 'progetto colore contro il 75%: continua, rilancia meno ' + JSON.stringify(fdG.freq));
+  // le nuts non foldano mai, nemmeno contro un rilancio
+  const nutRil = turno(['Kh', '7d', '2c', '9s'], ['7h', '7s'], 0.33, { daPagare: 7.3, puntataVillain: 10.9, heroBet: 3.6, rilanci: 1 });
+  controlla(nutRil.freq.fold < 0.01, 'set al turn contro un rilancio non folda ' + JSON.stringify(nutRil.freq));
+  // difesa del range BB contro il 75% al turn: vicina a quella del solver (~0.87 x MDF), non sopra l'MDF
+  const b = ['Kh', '7d', '2c', '9s'];
+  let w = 0, difende = 0, rilancia = 0;
+  for (const m in BB) for (const c of comboDi(m, b)) {
+    const st = turno(b, c, 0.75);
+    difende += cont(st) * BB[m]; rilancia += ril(st) * BB[m]; w += BB[m];
+  }
+  const mdf = 1 / 1.75;
+  console.log('   BB contro 75% su K729: difesa ' + f2(difende / w) + ' (MDF ' + f2(mdf) + '), rilanci ' + f2(rilancia / w));
+  controlla(difende / w > 0.7 * mdf && difende / w < mdf, 'difesa al turn contro il 75% fra 0.7 e 1 volte l\'MDF (' + f2(difende / w) + ')');
+}
+
+// ---------------------------------------------------------------------------
+console.log('10) Aperture al turn (tarate col solver turn+river, tools/confronta-turn.mjs)');
+{
+  const b = ['Kh', '7d', '2c', '9s'];
+  const bbApre = (mie) => ({ ...base, strada: 'turn', pot: 11, stack: 85, board: b, mie, ruolo: 'difensore', inPosizione: false, rangeHero: BB, rangeVillain: BTN, rilanci: 0 });
+  const btnApre = (mie) => ({ ...base, strada: 'turn', pot: 11, stack: 85, board: b, mie, ruolo: 'aggressore', inPosizione: true, rangeHero: BTN, rangeVillain: BB, rilanci: 0 });
+  // fuori posizione col range sfavorito le mani forti fanno spesso check (check-raise), ma non sempre
+  const setBB = strategiaPostflop(bbApre(['7h', '7s']), { veloce: true });
+  console.log('   BB set di 7 su K729, per primo:', JSON.stringify(setBB.freq), '|', setBB.spiegazione);
+  controlla(setBB.freq.check > 0.3 && setBB.freq.check < 0.9, 'set del BB fuori posizione al turn: check spesso ma non sempre ' + JSON.stringify(setBB.freq));
+  controlla(coerenzaSpiegazione(setBB) === true, 'spiegazione del set del BB coerente: ' + setBB.spiegazione);
+  // in posizione, col range forte, le mani forti puntano quasi sempre, e a volte con l'overbet
+  const setBTN = strategiaPostflop(btnApre(['7h', '7s']), { veloce: true });
+  controlla(setBTN.freq.check < 0.1 && setBTN.freq.bet125 > 0.1, 'set del BTN in posizione al turn: punta quasi sempre, anche overbet ' + JSON.stringify(setBTN.freq));
+  // range interi: il BTN dopo il check punta più del BB per primo; l'overbet ha anche qualche bluff
+  const fBTN = freqRange(btnApre(null), BTN), fBB = freqRange(bbApre(null), BB);
+  console.log('   K729 al turn: BTN dopo check punta ' + f2(1 - fBTN.check) + ' (overbet ' + f2(fBTN.bet125) + '), BB per primo punta ' + f2(1 - fBB.check));
+  controlla(1 - fBTN.check > 0.45 && 1 - fBTN.check < 0.85, 'il BTN in posizione al turn punta fra il 45% e l\'85% (' + f2(1 - fBTN.check) + ')');
+  controlla(1 - fBB.check < 1 - fBTN.check - 0.1, 'il BB fuori posizione punta meno del BTN');
+  const ariaBTN = strategiaPostflop(btnApre(['6d', '5d']), { veloce: true });
+  controlla(1 - ariaBTN.freq.check > 0.3 && (ariaBTN.freq.bet125 || 0) > 0, 'aria del BTN col range forte: bluffa spesso, a volte anche overbet ' + JSON.stringify(ariaBTN.freq));
+  const ariaBB = strategiaPostflop(bbApre(['6d', '5d']), { veloce: true });
+  controlla(ariaBB.freq.check > ariaBTN.freq.check + 0.2, 'aria del BB col range sfavorito: bluffa molto meno ' + JSON.stringify(ariaBB.freq));
+  // spiegazioni coerenti sulle aperture del turn
+  let incoerenti = 0;
+  for (const m in BTN) for (const c of comboDi(m, b).slice(0, 1)) {
+    for (const sit of [btnApre(c), bbApre(c)]) {
+      const st = strategiaPostflop(sit, { veloce: true });
+      const e = coerenzaSpiegazione(st);
+      if (e !== true && ++incoerenti <= 3) console.log('   incoerente (' + e + '):', JSON.stringify(st.freq), st.spiegazione);
+    }
+  }
+  controlla(incoerenti === 0, 'spiegazioni delle aperture al turn coerenti (' + incoerenti + ' incoerenti)');
 }
 
 console.log('\n' + passati + ' controlli passati, ' + falliti + ' falliti');

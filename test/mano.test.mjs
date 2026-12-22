@@ -282,6 +282,35 @@ for (const S of [40, 150]) {
   controlla((idVisti.allin || 0) > prima, 'con 40bb l\'all-in compare fra le azioni postflop');
 }
 
+{
+  // range di inizio strada per il solver: alla prima azione della strada coincidono con quelli di
+  // ora; di fronte a una puntata il range di chi ha puntato è già ristretto, quello di inizio no
+  let viste = 0, primaAzione = 0, ristretti = 0;
+  const rng = rngConSeme(4242);
+  for (let m = 0; m < 300 && viste < 60; m++) {
+    const stato = nuovaMano({ rng });
+    for (let k = 0; k < 60; k++) {
+      const r = avanza(stato);
+      if (r.tipo === 'fine') break;
+      const sit = r.sit;
+      if (sit && sit.numeroGiocatori === 2 && sit.board?.length >= 3) {
+        viste++;
+        controlla(sit.rangeHeroInizio && sit.rangeVillainInizio, `sit ${r.fase} senza range di inizio strada`);
+        if (!sit.azioniStrada.length) {
+          primaAzione++;
+          controlla(sit.rangeHeroInizio === sit.rangeHero && sit.rangeVillainInizio === sit.rangeVillain,
+            `${r.fase}: prima azione della strada con range di inizio diversi da quelli di ora`);
+        }
+        if (sit.daPagare > 0 && sit.rangeVillainInizio !== sit.rangeVillain) ristretti++;
+      }
+      const ids = r.azioni.map((x) => x.id);
+      agisciHero(stato, ids.includes('call') ? 'call' : ids.includes('check') ? 'check' : ids[0]);
+    }
+  }
+  controlla(viste >= 30 && primaAzione > 0 && ristretti > 0, `range di inizio strada: ${viste} decisioni, ${primaAzione} prime azioni, ${ristretti} con range dell'avversario già ristretto`);
+  console.log(`range di inizio strada: ${viste} decisioni testa a testa, ${ristretti} di fronte a una puntata col range avversario già ristretto`);
+}
+
 if (errori) {
   console.log(`\nFALLITO: ${errori} controlli sbagliati`);
   for (const m of primiErrori) console.log('  - ' + m);

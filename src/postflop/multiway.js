@@ -15,6 +15,12 @@
 //    chiamando: può essere rilanciato o "chiuso" in mezzo;
 //  - chi non ha rilanciato preflop di solito fa check verso l'aggressore (niente donk);
 //  - check-raise e rilanci quasi solo di valore (più protezione, pochi semi-bluff);
+//  - al river i bluff-raise sono rarissimi: un rilancio deve far foldare TUTTI. Ce n'è qualcuno
+//    solo con un blocker forte alle nuts e quando gli altri (oltre a chi ha puntato) hanno già
+//    fatto check o chiamato, cioè hanno un range limitato; quasi mai con chi deve ancora parlare;
+//  - contro un rilancio la difesa è condivisa: ciascuno difende meno della MDF testa a testa, e
+//    chi ha già pagato il rilancio davanti a te rende il tuo range di chiamata ancora più stretto.
+//    Le nuts non foldano mai, l'aria al river non chiama mai;
 //  - slowplay quasi assente: con tanti giocatori i progetti vanno fatti pagare subito.
 //
 // Due modalità come testa a testa:
@@ -214,7 +220,99 @@ function combina(eq, d, k) {
 function eqVsVeloce(h, c) {
   // chi punta in multiway ha un range più forte che testa a testa: un po' di spinta in più
   const eqUno = Math.max(0.01, equityStimata(h, { daPagare: c.daPagare, pot: c.potRif, strada: c.strada, rilanci: c.rilanci }) - 0.03);
-  return combina(eqUno, h.d, 1 + 0.85 * c.nPagato + 0.45 * c.nDietro);
+  // chi ha già pagato un RILANCIO (non solo la puntata) ha un range molto forte: conta di più
+  const kPagato = c.rilanci >= 1 ? 1.35 : 0.85;
+  return combina(eqUno, h.d, 1 + kPagato * c.nPagato + 0.45 * c.nDietro);
+}
+
+// ---------------------------------------------------------------------------
+// Blocker alle nuts (river): quanta parte delle mani più forti possibili sul board contiene
+// una delle nostre carte. Si calcola una volta per board (tutte le 1081 combo, si tengono le
+// migliori ~2%, pareggi compresi) e poi costa pochi confronti a mano.
+
+const QUOTA_NUTS = 0.02;
+const CACHE_NUTS = new Map();
+
+function topDelBoard(board) {
+  const chiave = board.join('');
+  let t = CACHE_NUTS.get(chiave);
+  if (t) return t;
+  const b = board.map(codice);
+  const morte = new Uint8Array(52);
+  for (const x of b) morte[x] = 1;
+  const carte = [];
+  for (let i = 0; i < 52; i++) if (!morte[i]) carte.push(i);
+  const v7 = new Uint8Array(7);
+  for (let i = 0; i < 5; i++) v7[2 + i] = b[i];
+  const lista = [];
+  for (let i = 0; i < carte.length; i++) {
+    for (let j = i + 1; j < carte.length; j++) {
+      v7[0] = carte[i]; v7[1] = carte[j];
+      lista.push([valutaCodici(v7, 7), carte[i], carte[j]]);
+    }
+  }
+  lista.sort((x, y) => y[0] - x[0]);
+  const soglia = lista[Math.max(0, Math.ceil(lista.length * QUOTA_NUTS) - 1)][0];
+  const top = [];
+  for (const [v, x, y] of lista) { if (v < soglia) break; top.push(x, y); }
+  t = { top };
+  if (CACHE_NUTS.size > 300) CACHE_NUTS.clear();
+  CACHE_NUTS.set(chiave, t);
+  return t;
+}
+
+function quotaBloccata(top, a, b) {
+  let k = 0;
+  for (let i = 0; i < top.length; i += 2) {
+    if (top[i] === a || top[i] === b || top[i + 1] === a || top[i + 1] === b) k++;
+  }
+  return top.length ? (2 * k) / top.length : 0;
+}
+
+// 0..1: quanto la quota bloccata conta come "blocker forte" (soglia SOGLIA_BLOCCO); i blocker
+// deboli (meno di un quarto delle nuts) non contano proprio
+function fattoreBlocco(q) { return q < 0.25 ? 0 : sig((q - SOGLIA_BLOCCO) / 0.03); }
+
+// Per i bluff-raise al river servono due masse del range di chi rilancia: quanto rilancia per
+// valore e quanta aria ha un blocker forte. In cache per range e board (costano qualche ms).
+const CACHE_BLUFF = new WeakMap();
+const ariaDi = (v) => 1 - sig((v - 0.27) / 0.025);
+const rilancioValore = (v, Tr) => sig((v - Tr) / 0.03) * 0.85;
+
+function masseBluffRiver(range, board, tex, Tr) {
+  if (!range) return null;
+  const chiave = board.join('') + '|' + Tr.toFixed(3);
+  let perRange = CACHE_BLUFF.get(range);
+  if (!perRange) { perRange = new Map(); CACHE_BLUFF.set(range, perRange); }
+  let m = perRange.get(chiave);
+  if (m) return m;
+  const t = topDelBoard(board);
+  let peso = 0, valore = 0, candidati = 0;
+  for (const mano in range) {
+    const w = range[mano];
+    if (!(w > 0)) continue;
+    for (const cb of comboDi(mano, board)) {
+      const h = analizzaMano(cb, board, tex);
+      peso += w;
+      valore += w * rilancioValore(h.v, Tr);
+      candidati += w * ariaDi(h.v) * fattoreBlocco(quotaBloccata(t.top, codice(cb[0]), codice(cb[1])));
+    }
+  }
+  m = peso > 0 ? { valore: valore / peso, candidati: candidati / peso } : { valore: 0, candidati: 0 };
+  perRange.set(chiave, m);
+  return m;
+}
+
+/** Blocker alle nuts del river: { quota delle combo nuts bloccate, fattore 0..1 }. */
+function bloccoNuts(mie, board) {
+  if (!mie || board.length !== 5) return null;
+  const q = quotaBloccata(topDelBoard(board).top, codice(mie[0]), codice(mie[1]));
+  return { quota: q, fattore: fattoreBlocco(q) };
+}
+
+// Il blocker serve solo per i bluff-raise al river (rilancio sulla prima puntata).
+function serveBlocker(c, azioni) {
+  return c.strada === 'river' && c.daPagare > 0 && c.rilanci < 1 && azioni.some((a) => a.id === 'raise' || a.id === 'allin');
 }
 
 // ---------------------------------------------------------------------------
@@ -250,13 +348,15 @@ function contestoMW(sit) {
   }
 
   const aggrPos = sit.aggressorePos || (avv.find((a) => a.aggressore) || {}).pos || (sit.ruolo === 'aggressore' ? heroPos : null);
-  let chiPunta = null, nPagato = 0, nDietro = 0;
+  let chiPunta = null, nPagato = 0, nDietro = 0, nAperti = 0;
   if (daPagare > 0) {
     chiPunta = sit.chiPunta || (avv.slice().sort((x, y) => (y.puntata || 0) - (x.puntata || 0))[0] || {}).pos || null;
     for (const a of avv) {
       if (a.pos === chiPunta) continue;
       if (a.puntata !== undefined && a.puntata >= puntataVillain - 1e-9) nPagato++;
       else nDietro++;
+      // chi non ha ancora parlato sulla strada ha il range intero (non ha fatto check né chiamato)
+      if (!a.giaAgito) nAperti++;
     }
     // senza il campo puntata non si sa chi ha già pagato: si contano "dietro" quelli che non hanno agito
     if (avv.every((a) => a.puntata === undefined)) {
@@ -275,8 +375,8 @@ function contestoMW(sit) {
     rilanci: Number.isFinite(sit.rilanci) ? sit.rilanci : heroBet > 0 ? 1 : 0,
     multi: true,
     potRif: Math.max(1, sit.pot - nPagato * puntataVillain),
-    inPos, ruolo: sit.ruolo, tipoPiatto: sit.tipoPiatto || 'singolo',
-    chiPunta, nPagato, nDietro, aggrPos,
+    inPos, ruolo: sit.ruolo, tipoPiatto: sit.tipoPiatto || 'singolo', board, rangeHero: sit.rangeHero,
+    chiPunta, nPagato, nDietro, nAperti, aggrPos,
     aggrDietro: !!(aggrAvv && !aggrAvv.giaAgito && daPagare <= 0),
     aggrHaCheckato: !!(aggrAvv && aggrAvv.giaAgito && daPagare <= 0),
   };
@@ -368,6 +468,17 @@ function politicaPuntata(h, c, azioni) {
 // ---------------------------------------------------------------------------
 // Politica di fronte a una puntata: fold / call / raise
 
+// Bluff-raise al river: QUOTA_BLUFF bluff per ogni rilancio di valore quando l'altro giocatore ha
+// già fatto check (range limitato) e la puntata è piccola; BLUFF_RAISE_RIVER è il tetto della
+// frequenza per una singola mano; SOGLIA_BLOCCO è la quota di combo nuts bloccate da cui un
+// blocker conta come forte. Testa a testa un rilancio 3x al river regge circa un bluff ogni
+// 3 rilanci di valore; a tre ne regge molti meno, perché devono foldare in due.
+const QUOTA_BLUFF = 0.15;
+const BLUFF_RAISE_RIVER = 0.4;
+const SOGLIA_BLOCCO = 0.3;
+// sotto questa forza, al river, la mano è aria: non chiama mai
+const ARIA_RIVER = 0.2;
+
 function politicaRisposta(h, c, azioni, eqVs) {
   const { strada, tex, pot, stack, nDietro, nOpp } = c;
   const v = h.v, d = h.d;
@@ -390,22 +501,39 @@ function politicaRisposta(h, c, azioni, eqVs) {
   const pCont = sig(margine / 0.035);
 
   const puoRilanciare = azioni.some((a) => a.id === 'raise' || a.id === 'allin');
-  let pR = 0;
+  let pR = 0, pRd = 0;
   if (puoRilanciare) {
     // contro un rilancio (3bet postflop) solo le mani al top, niente semi-bluff
     const sopra = c.rilanci >= 1 ? 0.1 : 0;
     const Tr = Math.min(0.98, (strada === 'flop' ? 0.82 : strada === 'turn' ? 0.86 : 0.9) + 0.02 * Math.max(0, nOpp - 2) + sopra);
-    const pRv = sig((v - Tr) / 0.03) * (strada === 'river' ? 0.85 : 0.8);
-    let pRd = 0;
+    const pRv = strada === 'river' ? rilancioValore(v, Tr) : sig((v - Tr) / 0.03) * 0.8;
     if (strada !== 'river' && c.rilanci < 1) {
       pRd = sig((d - 0.3) / 0.04) * (r <= 0.5 ? 0.1 : 0.05) * (nDietro ? 0.5 : 1) * (strada === 'turn' ? 0.6 : 1);
       if (tex.accoppiato) pRd *= 0.7;
+    }
+    if (strada === 'river' && c.rilanci < 1 && h.blk && h.blk.fattore > 0.01) {
+      // bluff-raise al river: solo aria (niente valore da showdown) con un blocker forte alle nuts.
+      // Deve foldare chi ha puntato E l'altro giocatore: si fa quasi solo se l'altro ha già fatto
+      // check o chiamato (range limitato), quasi mai se deve ancora parlare; meno contro le
+      // puntate grandi. Quanti: QUOTA_BLUFF bluff per ogni rilancio di valore del range, divisi
+      // fra l'aria che ha un blocker forte (tetto BLUFF_RAISE_RIVER per mano).
+      const altri = c.nAperti > 0 ? 0.12 : c.nPagato > 0 ? 0.6 : 1;
+      const misura = lim(1.25 - 0.7 * r, 0.35, 1);
+      const m = masseBluffRiver(c.rangeHero, c.board, tex, Tr);
+      if (m && m.candidati > 1e-6) {
+        const base = Math.min(BLUFF_RAISE_RIVER, (QUOTA_BLUFF * altri * misura * m.valore) / m.candidati);
+        pRd = base * ariaDi(v) * h.blk.fattore;
+      }
     }
     if (stack <= pot * 0.8) pRd *= 0.5;
     pR = 1 - (1 - pRv) * (1 - pRd);
   }
   const freq = { fold: (1 - pR) * (1 - pCont), call: (1 - pR) * pCont, ...dividiRilancio(pR, c, azioni) };
-  return { freq, info: { serve, eqVs, r, pCont } };
+  // le nuts non foldano mai; al river l'aria non chiama mai (o folda, o raramente bluffa)
+  if (v >= 0.97) { freq.call += freq.fold; freq.fold = 0; }
+  if (strada === 'river' && v < ARIA_RIVER) { freq.fold += freq.call; freq.call = 0; }
+  const bluffRiver = strada === 'river' && pRd > 0.005 && v < 0.5;
+  return { freq, info: { serve, eqVs, r, pCont, bluffRiver } };
 }
 
 function decidi(h, c, azioni, eqVs) {
@@ -465,6 +593,13 @@ function spiegaPuntata(h, c, info, freq) {
   return s1 + ' ' + s2 + fraseMisto(freq);
 }
 
+// perché un bluff-raise al river in multiway è raro, e quando regge
+function motivoBluff(c) {
+  if (c.nAperti > 0) return 'In multiway è rarissimo: deve foldare anche chi non ha ancora parlato.';
+  return "In multiway è un bluff raro: regge solo perché l'altro giocatore ha già " + (c.nPagato > 0 ? 'chiamato' : 'fatto check') +
+    ' e difficilmente ha una mano che regge un rilancio.';
+}
+
 function spiegaRisposta(h, c, info, precisa, freq) {
   const n = c.nOpp + 1;
   const nome = nomeManoFatta(h);
@@ -474,16 +609,24 @@ function spiegaRisposta(h, c, info, precisa, freq) {
   if (c.nPagato > 0) s1 += ', ' + (c.nPagato === 1 ? 'uno ha già pagato' : c.nPagato + ' hanno già pagato');
   if (c.nDietro > 0) s1 += (c.nPagato > 0 ? ' e ' : ', e ') + "c'è ancora chi parla dopo di te";
   s1 += '. Per chiamare ti serve circa il ' + pct(info.serve) + ' di equity, e contro più avversari è più difficile averla.';
+  if (c.rilanci >= 1 && c.nPagato > 0) s1 += ' Qualcuno ha già pagato il rilancio davanti a te: per entrare dopo di lui serve una mano ancora più forte.';
+  else if (c.rilanci >= 1 && c.nDietro > 0) s1 += ' Contro un rilancio la difesa si divide fra chi è ancora nel piatto: a te tocca solo una parte, quindi difendi meno che testa a testa.';
   const eqTxt = precisa ? ' (circa ' + pct(info.eqVs) + ' contro tutti)' : '';
   const top = azioniOrdinate(freq)[0][0];
   let s2 = 'Con ' + nome + ' ';
   if (top === 'raise' || top === 'allin') {
     const azione = top === 'allin' ? 'vai all-in' : 'rilancia';
-    s2 += h.v >= 0.8 ? 'sei molto avanti: ' + azione + ' per valore e per protezione, con tanti giocatori nel piatto i progetti devono pagare.'
-      : 'hai tanta equity' + eqTxt + ': ' + azione + ' come semi-bluff (in multiway succede di rado).';
+    if (h.v >= 0.8) s2 += 'sei molto avanti: ' + azione + ' per valore e per protezione, con tanti giocatori nel piatto i progetti devono pagare.';
+    else if (info.bluffRiver) {
+      s2 += 'non hai valore da showdown, ma le tue carte bloccano molte delle mani più forti: ' + azione + ' come bluff. ' + motivoBluff(c);
+    } else s2 += 'hai tanta equity' + eqTxt + ': ' + azione + ' come semi-bluff (in multiway succede di rado).';
   } else if (top === 'call') {
-    s2 += h.v >= 0.84 ? 'sei molto forte: qui chiamare tiene dentro anche gli altri giocatori.'
+    s2 += h.v >= 0.97 ? 'hai le nuts o quasi: non si folda mai, chiama e tieni dentro anche gli altri.'
+      : h.v >= 0.84 ? 'sei molto forte: qui chiamare tiene dentro anche gli altri giocatori.'
       : 'hai equity sufficiente' + eqTxt + ': chiama.';
+  } else if (c.strada === 'river' && h.v < ARIA_RIVER) {
+    s2 += 'non hai niente da mostrare allo showdown' + eqTxt + ': lascia, al river contro più avversari l\'aria non chiama mai.';
+    if (info.bluffRiver && (freq.raise || 0) + (freq.allin || 0) >= 0.1) s2 += ' Le tue carte però bloccano molte mani forti: ogni tanto si rilancia come bluff. ' + motivoBluff(c);
   } else {
     s2 += 'contro più avversari non hai abbastanza equity' + eqTxt + ': lascia.';
   }
@@ -636,6 +779,7 @@ export function strategiaMultiway(sit, opzioni = { veloce: false, rng: undefined
     }
   }
   if (c.daPagare > 0 && eqVs === null) eqVs = eqVsVeloce(h, c);
+  if (serveBlocker(c, azioni)) h = { ...h, blk: bloccoNuts(sit.mie, sit.board) };
 
   const { freq, info } = decidi(h, c, azioni, eqVs);
   for (const a of azioni) if (!(a.id in freq)) freq[a.id] = 0;
@@ -656,6 +800,7 @@ export function restringiRangeMultiway(range, board, sitDiChiAgisce, idAzione) {
   const c = contestoMW(sit);
   const azioni = azioniPossibili(c);
   const id = idEquivalente(idAzione, azioni);
+  const conBlocker = serveBlocker(c, azioni);
   const out = {};
   for (const mano in range) {
     const w = range[mano];
@@ -665,6 +810,7 @@ export function restringiRangeMultiway(range, board, sitDiChiAgisce, idAzione) {
     let somma = 0;
     for (const cb of combo) {
       const h = analizzaMano(cb, board, c.tex);
+      if (conBlocker) h.blk = bloccoNuts(cb, board);
       const eqVs = c.daPagare > 0 ? eqVsVeloce(h, c) : null;
       const { freq } = decidi(h, c, azioni, eqVs);
       let t = 0;

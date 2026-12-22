@@ -2,7 +2,7 @@
 // simulazione della mano completa, tempi del solver. Uso: node test/qualita-postflop.test.mjs
 // (QUALITA_COMPLETA=1 per i lotti grandi e 30+ spot del solver al turn).
 import { generaSpotPostflop, generaSpotMultiway, campoStack } from '../src/postflop/spot.js';
-import { strategiaPostflop, analizzaMano } from '../src/postflop/strategia.js';
+import { strategiaPostflop, analizzaMano, restringiRange, rangePerCombo, texture } from '../src/postflop/strategia.js';
 import { strategiaMultiway } from '../src/postflop/multiway.js';
 import { MAX_RILANCI } from '../src/postflop/misure.js';
 import { nuovaMano, avanza, agisciHero, riepilogo } from '../src/mano/simula.js';
@@ -363,6 +363,112 @@ console.log('6) Mano completa: soldi conservati a ogni passo, preflop dello stac
   controlla(spotSenzaStack === 0, `spot preflop senza lo stack della mano: ${spotSenzaStack}`);
   controlla(aderGTO / nGTO > 0.999, `aderenza dell'eroe GTO ${aderGTO / nGTO}`);
   controlla(alFlop[2] / flop > 0.6 && alFlop[3] > 0, 'distribuzione dei giocatori al flop');
+}
+
+// ---------------------------------------------------------------------------
+console.log('6b) River testa a testa: rilanci bilanciati, difesa contro i rilanci vicina alla MDF');
+{
+  // Spot veri (range di inizio river dai generatori), poi col modello: OOP check, IP punta, OOP
+  // check-raise, IP risponde. Range ristretti come nell'app, pesi per combo.
+  const rng = rngSeme(41);
+  const codici = (board) => board.map((c) => c);
+  const lista = (range, board) => {
+    const pc = rangePerCombo(range);
+    const out = [];
+    for (const m in range) {
+      if (!(range[m] > 0) && !pc) continue;
+      for (const c of comboDi(m, board)) {
+        const w = pc ? pc[c[0] + c[1]] || 0 : range[m];
+        if (w > 0) out.push({ c, w, r: valuta([...codici(board), ...c]) });
+      }
+    }
+    if (pc) { // combo di mani sparite dal range per mano
+      const viste = new Set(out.map((x) => x.c[0] + x.c[1]));
+      for (const k in pc) if (!viste.has(k) && pc[k] > 0 && !board.includes(k.slice(0, 2)) && !board.includes(k.slice(2))) out.push({ c: [k.slice(0, 2), k.slice(2)], w: pc[k], r: valuta([...board, k.slice(0, 2), k.slice(2)]) });
+    }
+    return out;
+  };
+  const eqContro = (x, L) => {
+    let W = 0, V = 0;
+    for (const y of L) {
+      if (y.c.includes(x.c[0]) || y.c.includes(x.c[1])) continue;
+      W += y.w; V += y.w * (x.r > y.r ? 1 : x.r === y.r ? 0.5 : 0);
+    }
+    return W > 0 ? V / W : 0.5;
+  };
+  const acc = {};
+  const A = (k) => (acc[k] = acc[k] || { ril: 0, bluff: 0, W: 0, fold: 0, Wr: 0, mdf: 0, n: 0, ariaW: 0, ariaCall: 0, nutsW: 0, nutsFold: 0, utile: 0 });
+  let spot = 0;
+  for (let t = 0; t < 400 && spot < (COMPLETA ? 30 : 10); t++) {
+    const sp = generaSpotPostflop(rng, { strada: 'river', inPosizione: false, stack: [60, 100, 150][t % 3] });
+    const s0 = sp.sit;
+    if (s0.daPagare > 0 || s0.azioniStrada.length) continue;
+    const { board, pot: P, stack: S } = s0;
+    const ip = { pos: s0.villainPos, ruolo: s0.ruolo === 'aggressore' ? 'difensore' : 'aggressore' };
+    const base = { board, strada: 'river', tipoPiatto: s0.tipoPiatto, potInizio: P, stackInizio: S };
+    for (const [bet, f] of [['bet33', 0.33], ['bet75', 0.75]]) {
+      const B = Math.round(f * P * 10) / 10, T = Math.round(3 * B * 10) / 10;
+      if (T >= S || (bet === 'bet33' && texture(board).bagnato) || (bet === 'bet33' && s0.tipoPiatto === '3bet')) continue;
+      const az = [{ pos: s0.heroPos, id: 'check', importo: 0 }];
+      const sO0 = { ...base, pot: P, stack: S, daPagare: 0, puntataVillain: 0, rilanci: 0, ruolo: s0.ruolo, inPosizione: false, rangeHero: s0.rangeHero, rangeVillain: s0.rangeVillain, heroPos: s0.heroPos, villainPos: s0.villainPos, azioniStrada: [] };
+      const RO1 = restringiRange(s0.rangeHeroInizio || s0.rangeHero, board, sO0, 'check');
+      const sI1 = { ...base, pot: P, stack: S, daPagare: 0, puntataVillain: 0, rilanci: 0, ruolo: ip.ruolo, inPosizione: true, rangeHero: s0.rangeVillain, rangeVillain: RO1, heroPos: ip.pos, villainPos: s0.heroPos, azioniStrada: az };
+      const RI1 = restringiRange(s0.rangeVillain, board, sI1, bet);
+      const azB = [...az, { pos: ip.pos, id: bet, importo: B }];
+      const sO2 = { ...sO0, daPagare: B, puntataVillain: B, rangeHero: RO1, rangeVillain: RI1, azioniStrada: azB };
+      const RO2 = restringiRange(RO1, board, sO2, 'raise');
+      const sI3 = { ...sI1, pot: P + 2 * B, stack: S - B, daPagare: T - B, puntataVillain: T, rilanci: 1, rangeHero: RI1, rangeVillain: RO2, azioniStrada: [...azB, { pos: s0.heroPos, id: 'raise', importo: T }] };
+      const lO1 = lista(RO1, board), lI1 = lista(RI1, board), lO2 = lista(RO2, board);
+      if (!lO2.length || !lI1.length) continue;
+      const g = A(bet);
+      // risposta di IP al rilancio
+      const maxRil = Math.max(...lO2.map((x) => x.r));
+      const risp = lI1.map((x) => {
+        const st = strategiaPostflop({ ...sI3, mie: x.c }, { veloce: true });
+        return { ...x, fold: st.freq.fold || 0, call: st.freq.call || 0, v: analizzaMano(x.c, board).v };
+      });
+      const cont = risp.map((x) => ({ ...x, w: x.w * (1 - x.fold) }));
+      // range che rilancia davvero: range di OOP dopo il check pesato con la frequenza di rilancio
+      const lO2pesata = lO1.map((x) => {
+        const st = strategiaPostflop({ ...sO2, mie: x.c }, { veloce: true });
+        return { ...x, w: x.w * ((st.freq.raise || 0) + (st.freq.allin || 0)) };
+      }).filter((x) => x.w > 0);
+      // quota di rilancio di OOP e quota di bluff (mani che perdono contro chi continua)
+      let W = 0, R = 0, Bl = 0;
+      for (const x of lO1) {
+        const st = strategiaPostflop({ ...sO2, mie: x.c }, { veloce: true });
+        const r = (st.freq.raise || 0) + (st.freq.allin || 0);
+        W += x.w; R += x.w * r;
+        if (r > 0 && eqContro(x, cont) < 0.2) Bl += x.w * r; // bluff: equity < 20% contro chi chiama (come tools/confronta-river.mjs)
+      }
+      // quota del range di IP che ha una chiamata in attivo contro il range che rilancia davvero
+      const serveR = (T - B) / (P + 2 * T);
+      let Wr = 0, F = 0, U = 0;
+      for (const x of risp) {
+        Wr += x.w; F += x.w * x.fold;
+        if (eqContro(x, lO2pesata) >= serveR) U += x.w;
+        if (x.v < 0.1) { g.ariaW += x.w; g.ariaCall += x.w * x.call; }
+        if (x.r >= maxRil) { g.nutsW += x.w; g.nutsFold = Math.max(g.nutsFold, x.fold); }
+      }
+      const peso = R / W; // si pesa con quanto spesso si arriva al nodo
+      g.ril += peso; g.bluff += Bl / Math.max(R, 1e-9) * peso; g.W += peso;
+      g.fold += (F / Wr) * peso; g.utile += (U / Wr) * peso; g.mdf += ((P + B) / (P + B + T)) * peso; g.n++;
+      spot++;
+    }
+  }
+  for (const [bet, g] of Object.entries(acc)) {
+    const bluff = g.bluff / g.W, difesa = 1 - g.fold / g.W, mdf = g.mdf / g.W, utile = g.utile / g.W;
+    console.log(`   contro ${bet} (${g.n} spot): check-raise ${pc(g.ril / g.n)}, bluff nel rilancio ${pc(bluff)}; IP difende ${pc(difesa)} (MDF ${pc(mdf)}, chiamate in attivo ${pc(utile)}), aria che chiama ${pc(g.ariaCall / Math.max(g.ariaW, 1e-9))}, nuts fold max ${pc(g.nutsFold)}`);
+    controlla(bluff > 0.18 && bluff < 0.42, `river ${bet}: quota di bluff nel check-raise ${pc(bluff)} (20-40%)`);
+    // La difesa sta vicino alla MDF (±12 punti). Se però il range che ha puntato è più forte di
+    // quello d'equilibrio (le aperture del modello sono povere di bluff), chiamare di più è giusto:
+    // il tetto è allora la quota di mani che chiamano in attivo contro il range che rilancia davvero.
+    controlla(difesa > mdf - 0.12 && difesa < Math.max(mdf, utile) + 0.12,
+      `river ${bet}: difesa contro il rilancio ${pc(difesa)} fuori da MDF ${pc(mdf)} ±12 (chiamate in attivo ${pc(utile)})`);
+    controlla(g.ariaCall / Math.max(g.ariaW, 1e-9) < 0.02, `river ${bet}: l'aria chiama il rilancio`);
+    controlla(g.nutsFold < 0.01, `river ${bet}: le nuts foldano contro il rilancio (${pc(g.nutsFold)})`);
+  }
+  controlla(Object.keys(acc).length === 2, 'river: spot per le due misure');
 }
 
 // ---------------------------------------------------------------------------

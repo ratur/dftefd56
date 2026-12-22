@@ -50,7 +50,9 @@
 //    piatto); gli importi di bet e raise sono quelli del modulo postflop.
 //  - La `sit` postflop ha anche potInizio, stackInizio, rilanci e azioniStrada
 //    ([{ pos, id, importo }], importo = totale sulla strada): il solver ne ricava
-//    il percorso nell'albero.
+//    il percorso nell'albero. Testa a testa ha anche rangeHeroInizio e
+//    rangeVillainInizio (range di inizio strada, la radice del solver), mentre
+//    rangeHero/rangeVillain sono già ristretti dalle azioni della strada.
 //  - Con 2 giocatori in gioco si usa strategiaPostflop (testa a testa), con 3 o
 //    4 strategiaMultiway (approssimata, vedi src/postflop/multiway.js). Se in un
 //    piatto a tre uno folda, da lì si gioca testa a testa.
@@ -607,6 +609,7 @@ function iniziaStrada(stato, strada) {
   post.chiPunta = null;
   post.azioniStrada = [];
   post.potInizio = totalePiatto(stato);
+  post.rangeInizio = { ...post.range }; // radice dell'albero del solver per questa strada
   post.turno = post.iniziali.find((pos) => {
     const g = giocatore(stato, pos);
     return g.inGioco && g.stack > 0;
@@ -636,6 +639,9 @@ function sitTestaATesta(stato, pos) {
     inPosizione: iP > ORDINE_POST.indexOf(o.pos),
     rangeHero: post.range[pos],
     rangeVillain: post.range[o.pos],
+    // range di inizio strada (il solver parte da qui e segue azioniStrada); stati salvati senza: quelli di ora
+    rangeHeroInizio: post.rangeInizio?.[pos] || post.range[pos],
+    rangeVillainInizio: post.rangeInizio?.[o.pos] || post.range[o.pos],
     tipoPiatto: post.tipoPiatto,
     heroPos: pos,
     villainPos: o.pos,
