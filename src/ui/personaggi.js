@@ -499,6 +499,10 @@ const DISEGNI = {
   maschera: () => `<path d="M20 44C26 36 40 37 50 43C60 37 74 36 80 44C80 58 70 64 60 60C56 58 53 55 50 55C47 55 44 58 40 60C30 64 20 58 20 44Z" fill="#9b5de5" ${tratto}/>`
     + `<ellipse cx="36" cy="48" rx="6.5" ry="4" fill="#2b2233"/><ellipse cx="64" cy="48" rx="6.5" ry="4" fill="#2b2233"/>`
     + `<path d="M50 43C48 34 52 26 58 22" fill="none" stroke="#ffd34d" stroke-width="2.6" stroke-linecap="round"/>` + scintilla(60, 21, 4),
+  mappa: () => `<path d="M18 32L39 25L61 32L82 25V69L61 76L39 69L18 76Z" fill="#fff3d6" ${tratto}/><path d="M39 25V69M61 32V76" stroke="${INCHIOSTRO}" stroke-width="1.6" stroke-opacity=".45"/>`
+    + `<ellipse cx="50" cy="54" rx="22" ry="12.5" fill="#2f9e5f" stroke="${INCHIOSTRO}" stroke-width="2"/>`
+    + [[33, 47], [28, 57], [42, 65], [59, 64], [72, 54]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.2" fill="#e8e4f4" stroke="${INCHIOSTRO}" stroke-width="1.5"/>`).join('')
+    + `<path d="M60 47C52 36 49 32 49 26A11 11 0 0 1 71 26C71 32 68 36 60 47Z" fill="#e0393f" ${tratto}/><circle cx="60" cy="26" r="6.4" fill="#fffdf7" stroke="${INCHIOSTRO}" stroke-width="1.6"/>` + testo(60, 29.6, 'D', 9.5, INCHIOSTRO),
   griglia: () => {
     let s = `<rect x="24" y="24" width="52" height="52" rx="5" fill="#1d1a26" ${tratto}/>`;
     const C = ['#e0393f', '#e0393f', '#ff9f43', '#3fbf74', '#2f74e0'];
@@ -660,6 +664,7 @@ export const ADESIVI = [
   { id: 'adesivo-lente', nome: 'Lente sul board', soggetto: 'Lente d\'ingrandimento sulle carte comuni', disegno: 'lente', colore: '#e6b84f', emoji: '🔍', rarita: 'raro', tipo: 'unita' },
   { id: 'adesivo-razzo', nome: 'Continuation bet', soggetto: 'Razzo: l\'aggressore che continua', disegno: 'razzo', colore: '#4a5bd6', emoji: '🚀', rarita: 'raro', tipo: 'unita' },
   { id: 'adesivo-griglia', nome: 'Range', soggetto: 'Griglia colorata delle mani', disegno: 'griglia', colore: '#9aa5b8', emoji: '🔢', rarita: 'raro', tipo: 'unita' },
+  { id: 'adesivo-mappa', nome: 'Il posto giusto', soggetto: 'Mappa del tavolo col segnaposto sul bottone', disegno: 'mappa', colore: '#b5533c', emoji: '🗺️', rarita: 'raro', tipo: 'unita' },
   { id: 'adesivo-scudo', nome: 'Difesa', soggetto: 'Scudo con la picca', disegno: 'scudo', colore: '#2f74e0', emoji: '🛡️', rarita: 'epico', tipo: 'unita' },
   { id: 'adesivo-bilancia', nome: 'Equilibrio', soggetto: 'Bilancia fra una fiche e una carta', disegno: 'bilancia', colore: '#8b6cf0', emoji: '⚖️', rarita: 'epico', tipo: 'unita' },
   { id: 'adesivo-solver', nome: 'Pensa come un solver', soggetto: 'Chip con scritto GTO', disegno: 'solver', colore: '#ff6b81', emoji: '🤖', rarita: 'epico', tipo: 'unita' },

@@ -173,17 +173,64 @@ export function nodiMappa(dati) {
 }
 
 // --- Lezioni ---------------------------------------------------------------------------------
-function preparaTutti(lista, rng, idBase) {
-  const esercizi = [];
+// Niente domande uguali nella stessa lezione. Ogni esercizio pronto ha due livelli di chiavi:
+// `esatta` (stessa domanda con le stesse carte) e `simili` (stessa mano, stessa texture, stessi
+// numeri): quelli generati si rifanno finché non sono nuovi, e chi rigioca trova domande diverse.
+export function chiaviEsercizio(es) {
+  const v = es.visuale || {};
+  const esatta = JSON.stringify([es.domanda || es.affermazione || '', v.carte || es.carte || '', v.board || es.board || '', v.mani || es.mani || '', v.numeri || '',
+    es.opzioni ? es.opzioni.map((o) => o.testo || o).sort() : '']);
+  const simili = (es.chiavi || []).slice();
+  if (es.tipo === 'decisione') {
+    if (es.modo === 'preflop') simili.push(`pre:${es.spotMotore?.tipo}:${es.spotMotore?.hero}:${es.mano}`, 'mano:' + es.mano);
+    else simili.push('post:' + (v.board || []).slice(0, 3).map((c) => c[0]).sort().join(''));
+  } else if (es.generatore) {
+    const giusta = es.opzioni?.find((o) => o.giusta)?.testo ?? es.risposta;
+    simili.push(`gen:${es.generatore}:${giusta}`);
+  }
+  return { esatta, simili };
+}
+// esercizi che cambiano ogni volta: i generati e le decisioni senza una mano fissata
+const cambia = (es) => es?.tipo === 'generato'
+  || (es?.tipo === 'decisione' && !es.spot?.mano && !es.spot?.carte && !es.spot?.board);
+
+const TENTATIVI = 14;
+const VISTI = new WeakMap(); // profilo → ultime domande generate (solo finché l'app è aperta)
+const MAX_VISTI = 80;
+
+function preparaTutti(lista, rng, idBase, dati = null) {
+  const pronti = new Array(lista.length).fill(null);
   const avvisi = [];
+  const esatte = new Set(), simili = new Set();
+  const visti = (dati && VISTI.get(dati)) || [];
+  const segna = (k) => { esatte.add(k.esatta); k.simili.forEach((x) => simili.add(x)); };
+  const errore = (es, i, e) => avvisi.push(`Esercizio ${i + 1} (${es?.tipo}${es?.generatore ? ' ' + es.generatore : ''}): ${e.message}`);
+  // prima quelli scritti a mano, così i generati si adattano a loro
   lista.forEach((es, i) => {
+    if (cambia(es)) return;
+    try { pronti[i] = prepara(es, rng); segna(chiaviEsercizio(pronti[i])); } catch (e) { errore(es, i, e); }
+  });
+  lista.forEach((es, i) => {
+    if (!cambia(es)) return;
     try {
-      const pronto = prepara(es, rng);
-      if (pronto.avviso) avvisi.push(pronto.avviso);
-      esercizi.push({ ...pronto, id: `${idBase}-e${i + 1}` });
-    } catch (e) {
-      avvisi.push(`Esercizio ${i + 1} (${es?.tipo}${es?.generatore ? ' ' + es.generatore : ''}): ${e.message}`);
-    }
+      let migliore = null, voto = Infinity, chiavi = null;
+      for (let t = 0; t < TENTATIVI && voto > 0; t++) {
+        const p = prepara(es, rng);
+        const k = chiaviEsercizio(p);
+        const v = (esatte.has(k.esatta) ? 100 : 0) + (visti.includes(k.esatta) ? 10 : 0) + k.simili.filter((x) => simili.has(x)).length;
+        if (v < voto) { migliore = p; voto = v; chiavi = k; }
+      }
+      pronti[i] = migliore;
+      segna(chiavi);
+      visti.push(chiavi.esatta);
+    } catch (e) { errore(es, i, e); }
+  });
+  if (dati) VISTI.set(dati, visti.slice(-MAX_VISTI));
+  const esercizi = [];
+  pronti.forEach((p, i) => {
+    if (!p) return;
+    if (p.avviso) avvisi.push(p.avviso);
+    esercizi.push({ ...p, id: `${idBase}-e${i + 1}` });
   });
   return { esercizi, avvisi };
 }
@@ -228,7 +275,7 @@ export function iniziaLezione(dati, idLezione, rng = Math.random, { forza = fals
   const { unita: u, lezione: l } = t;
   let lista = Array.isArray(l.esercizi) ? l.esercizi : [];
   if (l.tipo === 'ripasso' && !lista.length) lista = eserciziDiRipasso(t, rng);
-  const { esercizi, avvisi } = preparaTutti(lista, rng, l.id);
+  const { esercizi, avvisi } = preparaTutti(lista, rng, l.id, dati);
   return {
     id: l.id, titolo: l.titolo, tipo: l.tipo,
     unita: u.id, numeroUnita: u.numero, titoloUnita: u.titolo,
@@ -253,7 +300,7 @@ export function ripasso(dati, rng = Math.random, n = 8, ora = Date.now()) {
     for (const es of lezione.esercizi || []) { voci.push(es); pesi.push(peso); }
   }
   const scelti = pescaSenzaRipetere(voci, pesi, n, rng);
-  const { esercizi, avvisi } = preparaTutti(scelti, rng, 'ripasso');
+  const { esercizi, avvisi } = preparaTutti(scelti, rng, 'ripasso', dati);
   return {
     id: 'ripasso', titolo: 'Ripasso', tipo: 'ripasso', unita: null, numeroUnita: null,
     personaggio: 'regina', colore: null, schede: [], esercizi, n: esercizi.length, avvisi, premio: null,

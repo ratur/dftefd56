@@ -161,7 +161,7 @@ sezione('Service worker e pagina');
   const fs = await import('node:fs');
   const url = (f) => new URL('../' + f, import.meta.url);
   const sw = fs.readFileSync(url('sw.js'), 'utf8');
-  verifica(/const VERSIONE = 'gto-v10'/.test(sw), 'VERSIONE gto-v10');
+  verifica(/const VERSIONE = 'gto-v11'/.test(sw), 'VERSIONE gto-v11');
   const file = [...sw.matchAll(/^ {2}'\.\/([^']*)',$/gm)].map((m) => m[1]).filter(Boolean);
   const mancanti = file.filter((f) => !fs.existsSync(url(f)));
   verifica(!mancanti.length, 'tutti i file della cache esistono ' + mancanti.join(', '));

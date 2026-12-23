@@ -224,7 +224,7 @@ for (const { es, dove } of eserciziTutti) {
       spotMultiway.push({ es, filtro: f, puntata: s.puntata, dove });
     } else {
       const f = s.filtro || {};
-      verifica(Object.keys(f).every((k) => ['strada', 'ruolo', 'stack', 'rilancio'].includes(k)), dove + ': filtro con le chiavi del contratto');
+      verifica(Object.keys(f).every((k) => ['strada', 'ruolo', 'stack', 'rilancio', 'inPosizione', 'tipoPiatto'].includes(k)), dove + ': filtro con le chiavi del contratto');
       const k = JSON.stringify(f);
       if (!spotPostflop.has(k)) spotPostflop.set(k, dove);
     }
@@ -276,6 +276,8 @@ const ATTESI = {
   'vs4bet|BTN|CO|TT|40': 'call',
   'vs4bet|BTN|CO|AKo|40': 'call',
   'vsOpen|BTN|CO|76s|40': 'fold',
+  'vs3bet|CO|BTN|KQo|40': 'call',
+  'vs3bet|CO|BTN|AJs|40': 'call',
   'vs3bet|CO|BTN|A5s|40': 'raise',
   'vs3bet|BTN|BB|TT|40': 'raise',
   'vsOpen|BB|BTN|A2s|40': 'call',

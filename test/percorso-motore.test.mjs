@@ -295,7 +295,8 @@ sezione('Generatori: 200 esercizi corretti e vari');
     const varieta = firme.size / quanti;
     controlla(errori === 0, `${nome}: ${errori} errori (${primo})`);
     controlla(senzaTesto === 0, `${nome}: ${senzaTesto} senza domanda, concetto o spiegazione`);
-    controlla(varieta >= 0.3, `${nome}: varietà ${varieta.toFixed(2)}`);
+    // chi è in posizione: i casi possibili sono poche decine
+    controlla(varieta >= (nome === 'in-posizione' ? 0.1 : 0.3), `${nome}: varietà ${varieta.toFixed(2)}`);
     console.log(`  ${nome.padEnd(22)} ${quanti} esercizi, ${firme.size} diversi, ${Date.now() - t0} ms`);
   }
   // accenti veri nei testi (niente apostrofi al posto degli accenti)

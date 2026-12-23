@@ -53,7 +53,15 @@ Ogni file di contenuti esporta `UNITA = [unità, …]`.
 { personaggio: 'regina', espressione: 'felice', testo: '…', visuale?: visuale }
 ```
 Una lezione `teoria` ha 2-5 schede e poi esercizi sul concetto. Le lezioni `pratica` mettono il
-concetto in situazioni di gioco. `ripasso` mescola le lezioni precedenti. `sfida` chiude l'unità.
+concetto in situazioni di gioco. `ripasso` mescola le lezioni precedenti (facoltativo). `sfida` chiude l'unità.
+
+### Regole per i contenuti
+- Prima il perché, poi gli esercizi: le schede spiegano il motivo con un esempio, e solo dopo si chiede.
+- Niente domande banali o quasi uguali nella stessa unità (`test/percorso-doppioni.test.mjs`).
+- Le unità 1-3 sono in `base.js`, 4-9 in `intermedio.js`, 10-15 in `avanzato.js`.
+- Ordine delle prime: 1 carte e combinazioni, 2 come si gioca una mano, 3 perché conta la posizione,
+  4 le mani di partenza, 5 quali mani da quale posto.
+- Se si spostano o tolgono lezioni: nuova `VERSIONE_CORSO` in progressi.js e passaggio in `migraCorso`.
 
 ## Visuale (cosa disegnare sopra una scheda o un esercizio)
 ```js
@@ -92,7 +100,8 @@ Il voto di un esercizio `decisione` usa `valutaScelta` di progressi.js: giusto s
 Il motore ne fornisce almeno: `vincitore-casuale`, `combinazione-casuale`, `kicker`, `outs`,
 `regola-2-4`, `pot-odds`, `equity-necessaria`, `preflop-apertura` ({ hero }), `preflop-difesa-bb`,
 `preflop-3bet`, `texture-flop`, `cbet`, `fold-equity` (chiede la quota di fold che serve a un bluff),
-`mdf`, `spr`. Un contenuto può chiedere un generatore che manca: il motore lo segnala nel test e
+`mdf`, `spr`, `da-dove-si-apre` ({ posti }), `quale-mano-apri` ({ hero }), `in-posizione` ({ giocatori }).
+Nella stessa lezione il motore rifà un esercizio generato finché non è diverso dagli altri (`chiaviEsercizio`). Un contenuto può chiedere un generatore che manca: il motore lo segnala nel test e
 lo aggiunge o ripiega su un esercizio fisso.
 
 ## Motore (src/percorso/motore.js e indice.js)
@@ -115,7 +124,7 @@ Esperienza (domanda iniziale): `mai` (mai giocato: niente test, si parte dall'un
 Stato salvato in `dati.percorso` (progressi.js lo normalizza):
 ```js
 { esperienza, testFatto, unitaPartenza, lezioni: { 'u1-l1': { stelle: 3, volte: 2, ultima: '2026-12-22' } },
-  adesivi: ['…'], serieGiorni, energia: { valore, aggiornata }, premium: false, monetizzazione: false }
+  corso: 2, adesivi: ['…'], serieGiorni, energia: { valore, aggiornata }, premium: false, monetizzazione: false }
 ```
 
 ## Energia, pubblicità e premium (src/percorso/energia.js): PREPARATI MA SPENTI

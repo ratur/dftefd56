@@ -4,7 +4,7 @@
 //
 // Quando aggiungi o togli file all'app, aggiorna FILE e alza VERSIONE.
 
-const VERSIONE = 'gto-v10';
+const VERSIONE = 'gto-v11';
 
 const FILE = [
   './',

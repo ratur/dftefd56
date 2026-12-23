@@ -4,8 +4,8 @@
 
 // Unità con 3 stelle in tutte le lezioni → adesivo
 export const UNITA_PERFETTE = {
-  u1: 'adesivo-carte', u2: 'adesivo-coppia-assi', u3: 'adesivo-mazziere', u4: 'adesivo-tavolo',
-  u5: 'adesivo-griglia', u6: 'adesivo-outs', u7: 'adesivo-equity', u8: 'adesivo-scudo',
+  u1: 'adesivo-carte', u2: 'adesivo-mazziere', u3: 'adesivo-tavolo', u4: 'adesivo-coppia-assi',
+  u5: 'adesivo-mappa', u6: 'adesivo-outs', u7: 'adesivo-equity', u8: 'adesivo-scudo',
   u9: 'adesivo-lente', u10: 'adesivo-occhiali-bluff', u11: 'adesivo-bilancia', u12: 'adesivo-river',
   u13: 'adesivo-fiches', u14: 'adesivo-maschera', u15: 'adesivo-solver',
 };

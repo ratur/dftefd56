@@ -1,10 +1,10 @@
-// Test dei contenuti del Percorso, unità 1-4: node test/percorso-base.test.mjs
+// Test dei contenuti del Percorso, unità 1-3: node test/percorso-base.test.mjs
 // Controlla il formato (docs/percorso-contratto.md) e la correttezza di ogni
 // esercizio con risposta fissa, usando il valutatore di mani dell'app.
 import { UNITA } from '../src/percorso/contenuti/base.js';
 import { valuta } from '../src/motore/valuta.js';
-import { TUTTE_LE_MANI } from '../src/motore/carte.js';
-import { strategia, rangeDopo, percentuale } from '../src/motore/range.js';
+import { TUTTE_LE_MANI, numeroCombo } from '../src/motore/carte.js';
+import { strategia } from '../src/motore/range.js';
 
 let ok = 0, ko = 0;
 function verifica(cond, descr) {
@@ -22,7 +22,7 @@ const TIPI_LEZIONE = ['teoria', 'pratica', 'ripasso', 'sfida'];
 const TIPI_ESERCIZIO = ['scelta', 'vero-falso', 'vincitore', 'combinazione', 'ordina', 'numero', 'decisione', 'generato'];
 const GENERATORI = ['vincitore-casuale', 'combinazione-casuale', 'kicker', 'outs', 'regola-2-4', 'pot-odds',
   'equity-necessaria', 'preflop-apertura', 'preflop-difesa-bb', 'preflop-3bet', 'texture-flop', 'cbet',
-  'fold-equity', 'mdf', 'spr'];
+  'fold-equity', 'mdf', 'spr', 'in-posizione'];
 const POSIZIONI = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
 const POSTFLOP = ['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN'];
 const UNITA_NUMERO = ['%', 'bb', 'outs'];
@@ -64,7 +64,6 @@ function leggiCarte(testo) {
 }
 
 function rfi(hero) { return strategia({ tipo: 'rfi', hero }); }
-function pctRfi(hero) { return percentuale(rangeDopo({ tipo: 'rfi', hero }, 'raise')); }
 
 // ---------------------------------------------------------------------------
 // Controlli di formato
@@ -162,45 +161,11 @@ const SPECIALI = [
     prova: (e) => cat(e.visuale.board) === 9 && e.giusta === false,
   },
   {
-    trova: 'la tua coppia di 7 non serve a niente',
-    prova: (e) => valuta(e.visuale.board) === valuta([...e.visuale.carte, ...e.visuale.board]) && e.giusta === true,
-  },
-  {
-    trova: 'Da dove si apre il range più stretto?',
+    trova: 'Quale mano ti batte?',
+    // le mani scritte nelle opzioni contro la tua, sul board mostrato nelle domande prima
     prova: (e) => {
-      const pos = e.opzioni.map((o) => o.testo);
-      const pct = pos.map(pctRfi);
-      const min = pos[pct.indexOf(Math.min(...pct))];
-      return e.opzioni.find((o) => o.giusta).testo === min;
-    },
-  },
-  {
-    trova: 'Con QJo',
-    prova: (e) => rfi('UTG').freq.QJo.raise === 0 && rfi('BTN').freq.QJo.raise === 1 &&
-      e.opzioni.find((o) => o.giusta).testo === 'La apri dal BTN, la foldi da UTG' &&
-      POSIZIONI.slice(1, 5).some((p) => rfi(p).freq.QJo.raise > 0), // quindi "la foldi sempre" è falsa
-  },
-  {
-    trova: '72o (7 e 2 di semi diversi)',
-    prova: (e) => e.giusta === false && rfi('UTG').freq['72o'].raise === 0,
-  },
-  {
-    trova: 'Dal bottone si aprono più mani che da UTG',
-    prova: (e) => e.giusta === (pctRfi('BTN') > pctRfi('UTG')),
-  },
-  {
-    trova: 'Da UTG conviene aprire meno mani che dal bottone',
-    prova: (e) => e.giusta === (pctRfi('UTG') < pctRfi('BTN')),
-  },
-  {
-    trova: 'Dal CO si aprono più mani che da UTG, ma meno che dal BTN',
-    prova: (e) => e.giusta === (pctRfi('UTG') < pctRfi('CO') && pctRfi('CO') < pctRfi('BTN')),
-  },
-  {
-    trova: 'quante mani apre un buon giocatore da UTG',
-    prova: (e) => {
-      const p = pctRfi('UTG');
-      return e.opzioni.find((o) => o.giusta).testo === 'Circa una su sei' && p > 12 && p < 22;
+      const mie = ['Ah', 'Qh'], board = ['Qc', '8h', '3h', '5h', '8d'];
+      return e.opzioni.every((o) => (valuta([...leggiCarte(o.testo), ...board]) > valuta([...mie, ...board])) === o.giusta);
     },
   },
 ];
@@ -422,7 +387,7 @@ function controllaEsercizio(e, dove) {
 // ---------------------------------------------------------------------------
 
 sezione('Unità');
-verifica(Array.isArray(UNITA) && UNITA.length === 4, '4 unità');
+verifica(Array.isArray(UNITA) && UNITA.length === 3, '3 unità');
 const idLezioni = new Set();
 const adesivi = [];
 let nEsercizi = 0, nTest = 0;
@@ -439,7 +404,6 @@ UNITA.forEach((u, i) => {
   const tipi = u.lezioni.map((l) => l.tipo);
   verifica(tipi[0] === 'teoria', du + ': si comincia con la teoria');
   verifica(tipi[tipi.length - 1] === 'sfida', du + ': si chiude con la sfida');
-  verifica(tipi.includes('ripasso'), du + ': c\'è un ripasso');
   controllaTesti(u, du);
 
   u.lezioni.forEach((l, j) => {
@@ -476,21 +440,33 @@ sezione('Controlli speciali');
 for (const sp of SPECIALI) verifica(specialiTrovati.get(sp.trova) >= 1, 'controllo speciale senza esercizio: ' + sp.trova);
 
 sezione('Dati delle schede');
-// "circa una su sei" da UTG, "circa due su cinque" dal BTN (schede dell'unità 4)
-verifica(pctRfi('UTG') > 12 && pctRfi('UTG') < 22, 'UTG apre circa una mano su sei: ' + pctRfi('UTG').toFixed(1) + '%');
-verifica(pctRfi('BTN') > 34 && pctRfi('BTN') < 47, 'BTN apre circa due mani su cinque: ' + pctRfi('BTN').toFixed(1) + '%');
-// scheda "kicker": Tu A-K contro Jack A-9
 {
-  const sch = UNITA[1].lezioni[2].schede[1].visuale;
-  verifica(vincitori(sch.mani, sch.board).join() === 'Tu', 'scheda kicker: vince Tu');
-  const sch2 = UNITA[1].lezioni[2].schede[3].visuale;
-  verifica(vincitori(sch2.mani, sch2.board).length === 2, 'scheda pareggio: piatto diviso');
-  const es = UNITA[0].lezioni[2].schede[2].visuale; // coppia di Re con Q, 9, 7
+  const L = (id) => UNITA.flatMap((u) => u.lezioni).find((l) => l.id === id);
+  const sette = (v) => cat([...v.carte, ...v.board]);
+  const es = L('u1-l1').schede[3].visuale; // coppia di Re con Q, 9, 7
   verifica(valuta([...es.carte, ...es.board]) === valuta(['Kh', 'Kd', 'Qs', '9s', '7c']), 'scheda 5 su 7: K K Q 9 7');
-  const tr = UNITA[1].lezioni[3].schede;
-  verifica(cat([...tr[0].visuale.carte, ...tr[0].visuale.board]) === 4, 'scheda trappole: A-2-3-4-5 è scala');
+  verifica(L('u1-l2').schede.map((s) => sette(s.visuale)).join() === '1,2,3,4', 'schede: coppia, doppia coppia, tris, scala');
+  verifica(L('u1-l3').schede.slice(0, 3).map((s) => sette(s.visuale)).join() === '5,6,9', 'schede: colore, full, scala reale');
+  const [, k, , p] = L('u1-l4').schede;
+  verifica(vincitori(k.visuale.mani, k.visuale.board).join() === 'Tu', 'scheda kicker: vince Tu');
+  verifica(vincitori(p.visuale.mani, p.visuale.board).length === 2, 'scheda pareggio: piatto diviso');
+  const tr = L('u1-l5').schede;
+  verifica(sette(tr[0].visuale) === 4, 'scheda trappole: A-2-3-4-5 è scala');
   verifica(cat(tr[1].visuale.board) === 0, 'scheda trappole: Q-K-A-2-3 non è scala');
-  verifica(cat([...tr[3].visuale.carte, ...tr[3].visuale.board]) === 5, 'scheda trappole: colore con quattro cuori sul board');
+  verifica(sette(tr[3].visuale) === 5, 'scheda trappole: colore con quattro cuori sul board');
+  verifica(sette(L('u3-l3').schede[0].visuale) === 1, 'scheda AJ su J83: coppia');
+}
+// "quanti ne hai dietro": probabilità che almeno uno abbia una mano del gruppo in griglia
+{
+  const scheda = UNITA[2].lezioni[3].schede;
+  const gruppo = new Set(scheda[0].visuale.griglia.evidenzia);
+  const quota = [...gruppo].reduce((a, m) => a + numeroCombo(m), 0) / 1326;
+  verifica(Math.round(1 / quota) === 19, 'mani forti: una ogni ' + (1 / quota).toFixed(1));
+  scheda[1].visuale.numeri.forEach((x) => {
+    const n = Number(/(\d) dietro/.exec(x.etichetta)[1]), scritto = Number(/(\d+)%/.exec(x.valore)[1]);
+    const vero = 100 * (1 - (1 - quota) ** n);
+    verifica(Math.abs(vero - scritto) < 1.2, x.etichetta + ': scritto ' + scritto + ', vero ' + vero.toFixed(1));
+  });
 }
 
 sezione('Riepilogo');

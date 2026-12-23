@@ -873,6 +873,109 @@ function genPreflopApertura(rng, par = {}) {
   }, rng);
 }
 
+// --- Posti e aperture ------------------------------------------------------------------------
+const POSTI_APERTURA = ['UTG', 'HJ', 'CO', 'BTN'];
+const ORDINE_POSTFLOP = ['SB', 'BB', 'UTG', 'HJ', 'CO', 'BTN'];
+const SEGNO = { s: '♠', h: '♥', d: '♦', c: '♣' };
+const manoScritta = (mano, rng) => comboACaso(mano, [], rng).map((c) => c[0] + SEGNO[c[1]]).join(' ') + ` (${mano})`;
+const alzaDa = (pos, mano) => strategiaCache({ tipo: 'rfi', hero: pos }).freq[mano].raise;
+
+// primo posto da cui una mano si apre ('UTG'…'BTN'), 'mai', o null se da qualche parte è mista
+export function primoPostoDiApertura(mano) {
+  const f = POSTI_APERTURA.map((p) => alzaDa(p, mano));
+  if (f.some((x) => x > 0.02 && x < 0.98)) return null;
+  const i = f.findIndex((x) => x >= 0.98);
+  if (i < 0) return 'mai';
+  return f.slice(i).every((x) => x >= 0.98) ? POSTI_APERTURA[i] : null;
+}
+
+const PERCHE_POSTO = {
+  UTG: 'È abbastanza solida anche con cinque avversari dietro.',
+  HJ: 'Da UTG è appena fuori: serve almeno un avversario in meno.',
+  CO: 'Prima ci sono troppi avversari dietro; al CO ne restano tre e solo il BTN parla dopo di te.',
+  BTN: 'Ha bisogno di tutti e due i vantaggi del bottone: due soli avversari e la posizione garantita.',
+  mai: 'Nemmeno il bottone basta: è troppo debole per aprire.',
+};
+const DA_DOVE = { UTG: 'Già da UTG', HJ: 'Da HJ in poi', CO: 'Dal CO in poi', BTN: 'Solo dal BTN', mai: 'Da nessuno di questi' };
+
+// "Da quale posto in poi si apre questa mano?"
+function genDaDoveSiApre(rng, par = {}) {
+  const posti = Array.isArray(par.posti) && par.posti.length ? par.posti : [...POSTI_APERTURA, 'mai'];
+  const primo = scegli(rng, posti);
+  const mani = TUTTE_LE_MANI.filter((m) => primoPostoDiApertura(m) === primo);
+  // le mani scontate (AA da UTG, 72o mai) insegnano poco: si scelgono quelle vicine al confine
+  const spot = { tipo: 'rfi', hero: primo === 'mai' ? 'BTN' : primo };
+  const vicine = mani.filter((m) => bordo(strategiaCache(spot), m) > 0);
+  const mano = scegli(rng, vicine.length ? vicine : mani);
+  return {
+    tipo: 'scelta', concetto: par.concetto || 'range-posizione', pronto: true, ordineFisso: true,
+    domanda: par.domanda || `Tutti foldano fino a te. Da quale posto si comincia ad aprire ${mano}?`,
+    visuale: { carte: comboACaso(mano, [], rng) },
+    opzioni: Object.entries(DA_DOVE).map(([k, testo]) => ({ testo, giusta: k === primo })),
+    spiegazione: `${mano}: ${DA_DOVE[primo].charAt(0).toLowerCase() + DA_DOVE[primo].slice(1)}. ${PERCHE_POSTO[primo]}`,
+    chiavi: ['mano:' + mano, 'da-dove:' + primo],
+  };
+}
+
+// "Sei in UTG: quale di queste mani si apre?" Una sola si apre, le altre sono appena fuori
+function genQualeManoApri(rng, par = {}) {
+  const hero = APERTURE.includes(par.hero) ? par.hero : scegli(rng, APERTURE);
+  const strat = strategiaCache({ tipo: 'rfi', hero });
+  const f = (m) => strat.freq[m].raise;
+  const alBordo = (si) => {
+    const tutte = TUTTE_LE_MANI.filter((m) => (si ? f(m) >= 0.98 : f(m) <= 0.02));
+    const v = tutte.filter((m) => bordo(strat, m) > 0);
+    return v.length >= 4 ? v : tutte;
+  };
+  const buona = scegli(rng, alBordo(true));
+  const fuori = mescolata(alBordo(false), rng).slice(0, 3);
+  const dove = (m) => {
+    const p = primoPostoDiApertura(m);
+    return p === 'mai' ? `${m} non si apre nemmeno dal BTN` : p && POSTI_APERTURA.indexOf(p) > POSTI_APERTURA.indexOf(hero) && hero !== 'SB' ? `${m} si apre ${p === 'BTN' ? 'solo dal BTN' : p === 'CO' ? 'dal CO in poi' : 'da HJ in poi'}` : null;
+  };
+  const note = fuori.map(dove).filter(Boolean);
+  return {
+    tipo: 'scelta', concetto: par.concetto || 'apertura', pronto: true,
+    domanda: par.domanda || `Sei ${hero === 'BTN' || hero === 'CO' ? 'al' : 'in'} ${hero} e tutti hanno foldato. Quale di queste mani si apre?`,
+    opzioni: mescolata([{ testo: manoScritta(buona, rng), giusta: true }, ...fuori.map((m) => ({ testo: manoScritta(m, rng), giusta: false }))], rng),
+    spiegazione: `Da ${hero} si apre ${buona}.${note.length ? ' ' + note.join('; ') + '.' : ' Le altre da qui si buttano.'}`,
+    chiavi: ['mano:' + buona, `quale:${hero}:${buona}`],
+  };
+}
+
+// Chi è in posizione dopo il flop: due o tre giocatori rimasti
+function genInPosizione(rng, par = {}) {
+  const nG = Number(par.giocatori) || 2;
+  const dentro = mescolata(ORDINE_POSTFLOP, rng).slice(0, nG);
+  const ordine = ORDINE_POSTFLOP.filter((p) => dentro.includes(p));
+  const hero = scegli(rng, dentro);
+  const ultimo = ordine[ordine.length - 1];
+  const pot = 2.5 * nG + (dentro.includes('SB') ? 0 : 0.5) + (dentro.includes('BB') ? 0 : 1);
+  const tavolo = { heroPos: hero, pot, posti: POSIZIONI.map((pos) => ({ pos, stato: pos === hero ? 'hero' : dentro.includes(pos) ? 'attivo' : 'fold' })) };
+  const fila = `Dal flop in poi l\u2019ordine è ${ordine.join(', ')}`;
+  const chiavi = ['posti:' + ordine.join('-')];
+  if (nG > 2) {
+    return {
+      tipo: 'scelta', concetto: par.concetto || 'in-posizione', pronto: true, ordineFisso: true,
+      domanda: par.domanda || `Al flop restano ${POSIZIONI.filter((p) => dentro.includes(p)).join(', ')}. Chi ha la posizione su tutti gli altri?`,
+      visuale: { tavolo },
+      opzioni: POSIZIONI.filter((p) => dentro.includes(p)).map((p) => ({ testo: p, giusta: p === ultimo })),
+      spiegazione: `${fila}: ${ultimo} parla per ultimo e vede cosa fanno tutti gli altri.`,
+      chiavi,
+    };
+  }
+  const altro = dentro.find((p) => p !== hero);
+  const ip = hero === ultimo;
+  return {
+    tipo: 'scelta', concetto: par.concetto || 'in-posizione', pronto: true, ordineFisso: true,
+    domanda: par.domanda || `Tu sei ${hero}, l\u2019avversario è ${altro}. Dopo il flop come stai?`,
+    visuale: { tavolo },
+    opzioni: [{ testo: 'In posizione', giusta: ip }, { testo: 'Fuori posizione', giusta: !ip }],
+    spiegazione: `${fila}: ${ip ? 'parli tu per ultimo, sei in posizione' : 'parli prima tu, sei fuori posizione'}.`,
+    chiavi,
+  };
+}
+
 function genPreflopDifesaBB(rng, par = {}) {
   const villain = APERTURE.includes(par.villain) ? par.villain : scegli(rng, APERTURE);
   return preparaDecisione({
@@ -949,6 +1052,9 @@ export const GENERATORI = {
   'equity-necessaria': genEquityNecessaria,
   'equity-mano': genEquityMano,
   'preflop-apertura': genPreflopApertura,
+  'da-dove-si-apre': genDaDoveSiApre,
+  'quale-mano-apri': genQualeManoApri,
+  'in-posizione': genInPosizione,
   'preflop-difesa-bb': genPreflopDifesaBB,
   'preflop-3bet': genPreflop3bet,
   preflop: genPreflop,

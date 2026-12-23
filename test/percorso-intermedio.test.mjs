@@ -1,8 +1,8 @@
-// Test dei contenuti intermedi del Percorso (unità 5-9). Uso: node test/percorso-intermedio.test.mjs
+// Test dei contenuti intermedi del Percorso (unità 4-9). Uso: node test/percorso-intermedio.test.mjs
 // Controlla il formato (docs/percorso-contratto.md) e rifà ogni conto: outs col valutatore,
 // pot odds, regola del 2 e del 4, implied odds, probabilità preflop, spot del motore GTO
 // (preflop con range.js, postflop col generatore), texture e vantaggi di range.
-import { UNITA } from '../src/percorso/contenuti/intermedio.js';
+import { UNITA, APERTURE_SCHEDE } from '../src/percorso/contenuti/intermedio.js';
 import { valuta, equity, equityRangeVsRange } from '../src/motore/valuta.js';
 import { TUTTE_LE_MANI, numeroCombo, comboDi, nuovoMazzo } from '../src/motore/carte.js';
 import { spotValidi, strategia, rangeArrivo, rangeDopo, percentuale, chiaveBase } from '../src/motore/range.js';
@@ -35,7 +35,7 @@ const TIPI_ESERCIZIO = ['scelta', 'vero-falso', 'vincitore', 'combinazione', 'or
 const UNITA_NUMERO = ['%', 'bb', 'outs'];
 const GENERATORI = ['vincitore-casuale', 'combinazione-casuale', 'kicker', 'outs', 'regola-2-4', 'pot-odds',
   'equity-necessaria', 'preflop-apertura', 'preflop-difesa-bb', 'preflop-3bet', 'texture-flop', 'cbet',
-  'fold-equity', 'mdf', 'spr'];
+  'fold-equity', 'mdf', 'spr', 'equity-mano', 'da-dove-si-apre', 'quale-mano-apri'];
 const POSIZIONI = ['UTG', 'HJ', 'CO', 'BTN', 'SB', 'BB'];
 const CARTE = new Set(nuovoMazzo());
 const SIMBOLI = { '♠': 's', '♥': 'h', '♦': 'd', '♣': 'c' };
@@ -323,6 +323,27 @@ function controllaEsercizio(e, dove) {
     const x = equity(mie, r, [], 30000, rngSeme(3));
     controlla((x >= almeno && x <= alPiu) === e.giusta, dove + ': equity ' + x.toFixed(3));
   }
+  if (v.equityMassima) {
+    const x = Object.fromEntries(Object.entries(v.equityMassima.mani).map(([t, c]) => [t, equity(c, { [nome2(v.equityMassima.contro)]: 1 }, [], 20000, rngSeme(4))]));
+    const g = giusta(e).testo;
+    for (const o of e.opzioni) if (!o.giusta) controlla(x[g] > x[o.testo] + 0.05, dove + ': ' + o.testo + ' ' + x[o.testo]?.toFixed(3) + ' contro ' + x[g]?.toFixed(3));
+  }
+  if (v.equityRange) {
+    const x = equity(v.equityRange.mano, rangeDopo({ tipo: 'rfi', hero: v.equityRange.apre }, 'raise'), [], 30000, rngSeme(6));
+    controlla(vicino(x, v.equityRange.circa, 0.02), dove + ': equity contro il range ' + x.toFixed(3));
+  }
+  if (v.preflopCoppia) {
+    const f = strategia(v.preflopCoppia.spot).freq;
+    controlla(f[v.preflopCoppia.apre].raise >= 0.98 && f[v.preflopCoppia.butta].raise <= 0.02, dove + ': una si apre e l\'altra no');
+  }
+  if (v.preflopCoppiaPosti) {
+    const { mano, apre, butta } = v.preflopCoppiaPosti;
+    controlla(freqPreflop({ tipo: 'rfi', hero: apre }, mano).raise >= 0.98 && freqPreflop({ tipo: 'rfi', hero: butta }, mano).raise <= 0.02, dove + ': ' + mano);
+  }
+  if (v.contiene) {
+    const a = strategia({ tipo: 'rfi', hero: v.contiene.dentro }).freq, b = strategia({ tipo: 'rfi', hero: v.contiene.fuori }).freq;
+    controlla(TUTTE_LE_MANI.every((m) => a[m].raise < 0.5 || b[m].raise >= 0.5) === e.giusta, dove + ': range contenuto');
+  }
   if (v.preflop) {
     const f = freqPreflop({ ...v.preflop.spot }, v.preflop.mano);
     controlla((migliore(f) === v.preflop.afferma) === e.giusta, dove + ': il motore con ' + v.preflop.mano + ' fa ' + migliore(f));
@@ -420,14 +441,14 @@ function controllaPreflop(e, dove) {
 }
 
 // --- unità e lezioni ---------------------------------------------------------------------------
-controlla(Array.isArray(UNITA) && UNITA.length === 5, 'servono 5 unità');
+controlla(Array.isArray(UNITA) && UNITA.length === 6, 'servono 6 unità');
 const idLezioni = new Set();
 const adesivi = new Set();
 let nEsercizi = 0, nGenerati = 0, nDecisioni = 0;
 const generatoriUsati = new Set();
 UNITA.forEach((u, i) => {
   const dove = u.id || ('unità ' + i);
-  controlla(u.id === 'u' + (i + 5) && u.numero === i + 5, dove + ': id o numero sbagliati');
+  controlla(u.id === 'u' + (i + 4) && u.numero === i + 4, dove + ': id o numero sbagliati');
   controlla(typeof u.titolo === 'string' && u.titolo && typeof u.descrizione === 'string' && u.descrizione, dove + ': titolo/descrizione');
   controlla(/^#[0-9a-f]{6}$/i.test(u.colore), dove + ': colore non valido');
   controlla(typeof u.icona === 'string' && u.icona, dove + ': icona mancante');
@@ -436,7 +457,7 @@ UNITA.forEach((u, i) => {
   adesivi.add(u.adesivo);
   controlla(Array.isArray(u.lezioni) && u.lezioni.length >= 4 && u.lezioni.length <= 6, dove + ': servono 4-6 lezioni');
   const tipi = u.lezioni.map((l) => l.tipo);
-  controlla(tipi.includes('teoria') && tipi.includes('pratica') && tipi.includes('ripasso') && tipi[tipi.length - 1] === 'sfida', dove + ': servono teoria, pratica, ripasso e sfida finale');
+  controlla(tipi.includes('teoria') && tipi.includes('pratica') && tipi[tipi.length - 1] === 'sfida', dove + ': servono teoria, pratica e sfida finale');
   for (const l of u.lezioni) {
     const dl = l.id || '?';
     controlla(typeof l.id === 'string' && l.id.startsWith(u.id + '-l') && !idLezioni.has(l.id), dl + ': id lezione non valido o doppio');
@@ -473,12 +494,51 @@ UNITA.forEach((u, i) => {
 // --- fatti scritti nelle schede ------------------------------------------------------------------
 controlla(vicino(apertura('UTG'), 17, 2) && vicino(apertura('HJ'), 21, 2) && vicino(apertura('CO'), 28, 2) && vicino(apertura('BTN'), 41, 2),
   'schede u5-l3: aperture ' + POSIZIONI.slice(0, 4).map((p) => p + ' ' + apertura(p).toFixed(1)).join(', '));
-for (const [pos, mano, az] of [['BTN', 'K9o', 'raise'], ['BTN', 'J7s', 'raise'], ['UTG', 'K9o', 'fold'], ['UTG', 'J7s', 'fold']]) {
-  controlla(migliore(strategia({ tipo: 'rfi', hero: pos }).freq[mano]) === az, 'scheda u5-l3: ' + pos + ' ' + mano + ' ' + az);
+controlla(vicino(apertura('SB'), 40, 1.5), 'scheda u5-l4: SB ' + apertura('SB').toFixed(1));
+// griglie delle schede: UTG tutto quello che apre sempre, poi quello che si aggiunge a ogni posto
+{
+  const f = (pos, m) => strategia({ tipo: 'rfi', hero: pos }).freq[m].raise;
+  const ordine = ['UTG', 'HJ', 'CO', 'BTN'];
+  const viste = new Set();
+  for (const pos of ordine) {
+    for (const m of APERTURE_SCHEDE[pos]) {
+      controlla(!viste.has(m), 'griglia ' + pos + ': ' + m + ' doppia'); viste.add(m);
+      controlla(f(pos, m) >= 0.5, 'griglia ' + pos + ': ' + m + ' si apre al ' + f(pos, m));
+      if (pos !== 'UTG') controlla(f(ordine[ordine.indexOf(pos) - 1], m) < 0.5, 'griglia ' + pos + ': ' + m + ' si apriva già prima');
+    }
+    const mancano = TUTTE_LE_MANI.filter((m) => f(pos, m) >= 0.5 && !viste.has(m));
+    controlla(!mancano.length, 'griglia ' + pos + ': mancano ' + mancano.join(' '));
+  }
 }
-controlla(vicino(PROB['tris-al-flop'], 12, 0.5), 'scheda u5-l2: tris al flop ' + PROB['tris-al-flop'].toFixed(2));
-controlla(vicino(PROB['colore-suited'], 6, 0.5), 'scheda u5-l2: colore suited ' + PROB['colore-suited'].toFixed(2));
-controlla(1326 / 6 === 221, 'scheda u5-l1: AA una volta ogni 221');
+// esempi detti a voce nelle schede dell'unità 5
+for (const [pos, si, no] of [
+  ['UTG', 'A9o A5s 55', 'A5o Q9o JTo 98s 44'], ['HJ', '44 T9s QJo A7o', '98s'], ['CO', '98s KTo QTo A4o 33', 'J9o A3o'],
+  ['BTN', 'K7o K6o 76s 87s A2o 22', 'Q7o J8o T8o 94s'], ['SB', 'K2s', '76s 87s'],
+]) {
+  const f = strategia({ tipo: 'rfi', hero: pos }).freq;
+  for (const m of si.split(' ')) controlla(f[m].raise >= 0.98, 'schede u5: ' + pos + ' apre ' + m + ' (' + f[m].raise + ')');
+  for (const m of no.split(' ')) controlla(f[m].raise <= 0.02, 'schede u5: ' + pos + ' butta ' + m + ' (' + f[m].raise + ')');
+}
+for (const [mie, contro, atteso] of [[['As', '9d'], 'AKo', 0.26], [['Js', 'Ts'], 'AKo', 0.41]]) {
+  const x = equity(mie, { [contro]: 1 }, [], 30000, rngSeme(5));
+  controlla(vicino(x, atteso, 0.02), 'scheda u4-l3: ' + mie.join('') + ' contro ' + contro + ' ' + x.toFixed(3));
+}
+// AA contro 1 e contro 4 mani a caso (scheda u4-l4)
+for (const [n, atteso] of [[1, 0.85], [4, 0.56]]) {
+  const r = rngSeme(11 + n); let punti = 0; const G = 30000;
+  const mazzo = nuovoMazzo().filter((c) => c !== 'As' && c !== 'Ah');
+  for (let g = 0; g < G; g++) {
+    for (let i = 0; i < 5 + 2 * n; i++) { const j = i + Math.floor(r() * (mazzo.length - i)); [mazzo[i], mazzo[j]] = [mazzo[j], mazzo[i]]; }
+    const b = mazzo.slice(0, 5), io = valuta(['As', 'Ah', ...b]);
+    let pari = 1, perde = false;
+    for (let k = 0; k < n; k++) { const v = valuta([mazzo[5 + 2 * k], mazzo[6 + 2 * k], ...b]); if (v > io) { perde = true; break; } if (v === io) pari++; }
+    if (!perde) punti += 1 / pari;
+  }
+  controlla(vicino(punti / G, atteso, 0.012), 'scheda u4-l4: AA contro ' + n + ' ' + (punti / G).toFixed(3));
+}
+controlla(vicino(PROB['tris-al-flop'], 12, 0.5), 'scheda u4-l2: tris al flop ' + PROB['tris-al-flop'].toFixed(2));
+controlla(vicino(PROB['colore-suited'], 6, 0.5), 'scheda u4-l2: colore suited ' + PROB['colore-suited'].toFixed(2));
+
 // unità 6: esempi delle schede
 controlla(contaOuts(['Ah', 'Kh'], ['Qh', '7h', '2c'], 'colore') === 9, 'scheda u6-l1: colore 9');
 controlla(contaOuts(['8s', '7d'], ['6h', '5c', 'Kd'], 'scala') === 8, 'scheda u6-l1: bilaterale 8');

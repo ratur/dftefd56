@@ -93,7 +93,8 @@ function vuoto() {
 // --- Percorso ------------------------------------------------------------------
 // dati.percorso: { esperienza, testFatto, unitaPartenza, livello, lezioni: { id: { stelle, volte,
 //   ultima, errori } }, adesivi, unitaFinite, serieGiorni, serieMigliore, ultimoGiorno, xp, ripassi,
-//   energia: { valore, aggiornata }, premium, monetizzazione, contatoreAllenamento, pubblicitaViste }
+//   energia: { valore, aggiornata }, premium, monetizzazione, contatoreAllenamento, pubblicitaViste,
+//   corso (versione dei capitoli, vedi migraCorso) }
 // Le regole (sblocchi, stelle, XP di una lezione) sono in src/percorso/motore.js; qui solo il
 // formato salvato e la registrazione degli XP nel profilo.
 export const ESPERIENZE = ['mai', 'regole', 'amici', 'online', 'teoria'];
@@ -105,7 +106,43 @@ export function percorsoVuoto() {
     serieGiorni: 0, serieMigliore: 0, ultimoGiorno: null, xp: 0, ripassi: 0,
     energia: { valore: null, aggiornata: null }, // valore null = piena
     premium: false, monetizzazione: false, contatoreAllenamento: 0, pubblicitaViste: 0,
+    corso: VERSIONE_CORSO,
   };
+}
+
+// --- Capitoli rifatti ------------------------------------------------------------------
+// corso 2 (dicembre 2026): Carte e Combinazioni sono una sola unità, le altre scalano di uno e le
+// aperture hanno un'unità tutta loro (la 5, nuova). Le unità dalla 6 in poi non cambiano.
+// Le lezioni con lo stesso contenuto tengono le stelle; quelle tolte si perdono, ma nessuno torna
+// indietro: chi aveva finito un'unità la trova superata. XP, serie e adesivi non si toccano.
+export const VERSIONE_CORSO = 2;
+const LEZIONI_CORSO_2 = {
+  'u1-l3': 'u1-l1', 'u2-l1': 'u1-l2', 'u2-l2': 'u1-l3', 'u2-l3': 'u1-l4', 'u2-l4': 'u1-l5', 'u2-l6': 'u1-l6',
+  'u3-l1': 'u2-l1', 'u3-l2': 'u2-l2', 'u3-l3': 'u2-l3', 'u3-l4': 'u2-l4', 'u3-l6': 'u2-l5',
+  'u4-l1': 'u3-l1', 'u4-l2': 'u3-l2', 'u5-l1': 'u4-l1', 'u5-l2': 'u4-l2',
+};
+function migraCorso(p) {
+  const numero = (id) => Number(/^u(\d+)/.exec(id)?.[1]) || 0;
+  const fatta = (id) => p.lezioni[id]?.volte > 0;
+  // unità vecchie 1-5 (sei lezioni l'una) finite, giocando o col test iniziale
+  const finita = (n) => n < p.unitaPartenza || [1, 2, 3, 4, 5, 6].every((k) => fatta(`u${n}-l${k}`));
+  const nuove = [finita(1) && finita(2), finita(3), finita(4), finita(5)];
+  let partenza = 1;
+  for (const ok of nuove) { if (!ok) break; partenza++; }
+  // già oltre le prime cinque: resta dov'era, la 5 nuova si può fare quando si vuole
+  const oltre = p.unitaPartenza >= 6 || Object.keys(p.lezioni).some((id) => numero(id) >= 6 && fatta(id));
+  if (oltre) partenza = Math.max(6, p.unitaPartenza);
+  const lezioni = {};
+  for (const [id, l] of Object.entries(p.lezioni)) {
+    if (numero(id) >= 1 && numero(id) <= 5) { if (LEZIONI_CORSO_2[id]) lezioni[LEZIONI_CORSO_2[id]] = l; } else lezioni[id] = l;
+  }
+  const ha = (u) => p.unitaFinite.includes(u);
+  const unitaFinite = p.unitaFinite.filter((u) => !/^u[1-5]$/.test(u));
+  if (ha('u1') && ha('u2')) unitaFinite.push('u1');
+  if (ha('u3')) unitaFinite.push('u2');
+  if (ha('u4')) unitaFinite.push('u3');
+  if (ha('u5')) unitaFinite.push('u4');
+  return { ...p, lezioni, unitaFinite, unitaPartenza: partenza, corso: VERSIONE_CORSO };
 }
 
 // completa (o ripara) il blocco percorso di un profilo: i profili di prima non ce l'hanno
@@ -141,7 +178,9 @@ export function normalizzaPercorso(p) {
   };
   out.premium = src.premium === true;
   out.monetizzazione = src.monetizzazione === true;
-  return out;
+  const vecchio = p && typeof p === 'object' && !(num(src.corso) >= VERSIONE_CORSO);
+  out.corso = Math.max(VERSIONE_CORSO, Math.floor(num(src.corso, VERSIONE_CORSO)));
+  return vecchio ? migraCorso(out) : out;
 }
 
 const TEMA_BASE = { tavolo: 'classico', dorso: 'classico', cornice: 'classico' };
